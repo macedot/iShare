@@ -317,6 +317,9 @@ struct FileListView: View {
             }
         }
         .listStyle(.inset)
+        // Guarantees the last row scrolls fully clear of the divider/status bar,
+        // even at the very end of momentum scrolling.
+        .contentMargins(.bottom, 10, for: .scrollContent)
         .overlay {
             if browser.entries.isEmpty && !browser.isSearchActive {
                 ContentUnavailableView("Empty folder",
