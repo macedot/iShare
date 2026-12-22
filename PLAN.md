@@ -468,6 +468,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:7x** — **User confirmed inside LAN drive container** (screenshot: title "LAN drive", one visible row "Documents", status "1 items") — per-root browsing, fallback and loading feedback all working live. UX hardening: folder rows now carry an explicit ▸ open chevron (double-click on macOS List rows proved unreliable); row double-click kept alongside. Nav-bar attachment bug (toolbar defined but never attached) fixed earlier this round — title + ◀ ▶ ▲ 🔖 now visible.
 
+- **2026-12-22 20:9x** — **MCP integration ✅** — the app now embeds a stateless MCP server (Streamable HTTP on `127.0.0.1:8613`, Network.framework, zero deps) exposing **16 tools that operate the live app state**: device_status, list_current, navigate/go_back/go_forward/go_up, search, list_apps/open_app, read_file/write_file, make_dir, delete, bookmarks, device_info_raw. Mounted into the agent toolset via `iShareMCPBridge` (stdio → HTTP proxy) as `mcp-ishare`. First MCP-driven operation immediately caught and fixed a real regression (navigate/goUp reset the active root to media — now root-preserving). Disable: `ISHARE_MCP=0`; port: `ISHARE_MCP_PORT`. Bound to loopback only; no device mutation without explicit tool calls.
+
 ---
 
 ## 12. Risks & mitigations
