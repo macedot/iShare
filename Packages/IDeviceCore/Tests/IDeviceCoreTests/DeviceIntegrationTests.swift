@@ -169,6 +169,24 @@ final class DeviceIntegrationTests: XCTestCase {
         XCTAssertTrue(apps.allSatisfy { !$0.bundleID.isEmpty && !$0.name.isEmpty })
     }
 
+    func testLANDriveContainerOpensViaDocumentsFallback() async throws {
+        // Device-specific regression: LANDrive declares File Sharing but its
+        // VendContainer lookup fails — the VendDocuments fallback must open its
+        // Documents subtree instead of surfacing the rejection.
+        let udid = try requireDevice()
+        let apps = try await AppCenter.userApps(device: IDevice(udid: udid))
+        guard let landrive = apps.first(where: { $0.bundleID == "fr.webrox.landrive" }) else {
+            throw XCTSkip("LAN drive not installed")
+        }
+        XCTAssertTrue(landrive.fileSharing == true)
+        let channel = try await LibIMobileChannel.connect(
+            udid: udid, root: .app(bundleID: landrive.bundleID))
+        XCTAssertEqual(channel.containerPath, "/Documents")
+        let entries = try await channel.list(channel.containerPath)
+        XCTAssertTrue(entries.contains { $0.name == "LANdrive" },
+                      "expected the LANdrive folder, got \(entries.map(\.name))")
+    }
+
     private func chunked(_ data: Data, size: Int) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { continuation in
             var offset = 0

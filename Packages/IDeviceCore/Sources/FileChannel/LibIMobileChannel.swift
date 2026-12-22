@@ -11,6 +11,9 @@ import Lockdown
 public final class LibIMobileChannel: FileChannel, @unchecked Sendable {
     private let udid: String
     private let root: Root
+    /// Where "/" of this channel maps inside the app container. VendDocuments
+    /// fallbacks expose only the Documents subtree ("​/Documents").
+    public private(set) var containerPath: String = "/"
     private let queue = DispatchQueue(label: "ishare.afc." + UUID().uuidString)
 
     // All guarded by `queue` confinement.
@@ -70,21 +73,24 @@ public final class LibIMobileChannel: FileChannel, @unchecked Sendable {
             afc = client
 
         case .app(let bundleID):
-            let service = try startServiceLocked("com.apple.mobile.house_arrest")
+            // Prefer the full container (VendContainer). Some apps only accept
+            // the Documents grant — e.g. LANDrive fails VendContainer with
+            // InstallationLookupFailed while VendDocuments works and exposes
+            // exactly the Documents subtree (device-verified). Fall back
+            // instead of failing.
             var houseArrestClient: OpaquePointer? = nil
-            let newError = house_arrest_client_new(dev.raw, service, &houseArrestClient)
-            guard newError == HOUSE_ARREST_E_SUCCESS, let houseArrestClient else {
-                throw DeviceFileError.appContainerRejected(
-                    "house_arrest_client_new failed (\(newError.rawValue))")
+            do {
+                houseArrestClient = try openHouseArrestLocked(
+                    dev: dev, lockdown: lockdown,
+                    command: "VendContainer", bundleID: bundleID)
+                containerPath = "/"
+            } catch {
+                houseArrestClient = try openHouseArrestLocked(
+                    dev: dev, lockdown: lockdown,
+                    command: "VendDocuments", bundleID: bundleID)
+                containerPath = "/Documents"
             }
             houseArrest = houseArrestClient
-
-            let requestError = house_arrest_send_command(houseArrestClient, "VendContainer", bundleID)
-            guard requestError == HOUSE_ARREST_E_SUCCESS else {
-                throw DeviceFileError.appContainerRejected(
-                    "request failed (\(requestError.rawValue))")
-            }
-            try requestVendContainerResult(houseArrestClient, bundleID: bundleID)
 
             var client: OpaquePointer? = nil
             let error = afc_client_new_from_house_arrest_client(houseArrestClient, &client)
@@ -95,6 +101,47 @@ public final class LibIMobileChannel: FileChannel, @unchecked Sendable {
         }
     }
 
+    /// Opens a fresh house_arrest client, sends `command` (VendContainer or
+    /// VendDocuments) for `bundleID`, and returns the client only when the
+    /// device reports Complete. Frees the client on any failure so a fresh
+    /// attempt (the other grant) starts clean.
+    private func openHouseArrestLocked(
+        dev: IDevice, lockdown: OpaquePointer, command: String, bundleID: String
+    ) throws -> OpaquePointer {
+        var service: UnsafeMutablePointer<lockdownd_service_descriptor>? = nil
+        let serviceError = lockdownd_start_service(lockdown, "com.apple.mobile.house_arrest", &service)
+        guard serviceError == LOCKDOWN_E_SUCCESS, let service else {
+            throw LockdownError.map(serviceError,
+                                    serviceIdentifier: "com.apple.mobile.house_arrest")
+        }
+        var client: OpaquePointer? = nil
+        let newError = house_arrest_client_new(dev.raw, service, &client)
+        guard newError == HOUSE_ARREST_E_SUCCESS, let client else {
+            throw DeviceFileError.appContainerRejected(
+                "house_arrest_client_new failed (\(newError.rawValue))")
+        }
+        let requestError = house_arrest_send_command(client, command, bundleID)
+        guard requestError == HOUSE_ARREST_E_SUCCESS else {
+            house_arrest_client_free(client)
+            throw DeviceFileError.appContainerRejected(
+                "request failed (\(requestError.rawValue))")
+        }
+        var result: plist_t? = nil
+        let resultError = house_arrest_get_result(client, &result)
+        guard resultError == HOUSE_ARREST_E_SUCCESS, let result else {
+            house_arrest_client_free(client)
+            throw DeviceFileError.appContainerRejected("no result (\(resultError.rawValue))")
+        }
+        defer { plist_free(result) }
+        let status = plistString(plist_dict_get_item(result, "Status"))
+        guard status == "Complete" else {
+            house_arrest_client_free(client)
+            throw DeviceFileError.appContainerRejected(
+                plistString(plist_dict_get_item(result, "Error")) ?? "rejected")
+        }
+        return client
+    }
+
     private func startServiceLocked(_ identifier: String) throws -> UnsafeMutablePointer<lockdownd_service_descriptor> {
         guard let lockdown = lockdownHandle else { throw DeviceFileError.deviceDisconnected }
         var service: UnsafeMutablePointer<lockdownd_service_descriptor>? = nil
@@ -103,20 +150,6 @@ public final class LibIMobileChannel: FileChannel, @unchecked Sendable {
             throw LockdownError.map(error, serviceIdentifier: identifier)
         }
         return service
-    }
-
-    private func requestVendContainerResult(_ client: OpaquePointer, bundleID: String) throws {
-        var result: plist_t? = nil
-        let error = house_arrest_get_result(client, &result)
-        guard error == HOUSE_ARREST_E_SUCCESS, let result else {
-            throw DeviceFileError.appContainerRejected("no result (\(error.rawValue))")
-        }
-        defer { plist_free(result) }
-        let status = plistString(plist_dict_get_item(result, "Status"))
-        guard status == "Complete" else {
-            let reason = plistString(plist_dict_get_item(result, "Error")) ?? "rejected"
-            throw DeviceFileError.appContainerRejected(reason)
-        }
     }
 
     private func teardownLocked() {

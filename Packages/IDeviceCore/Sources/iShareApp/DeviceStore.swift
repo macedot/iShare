@@ -83,8 +83,9 @@ final class DeviceStore: ObservableObject {
     }
 
     /// The channel matching the requested root. App channels are opened on
-    /// demand and reused while the same app is browsed.
-    func channel(for root: Root) async -> LibIMobileChannel? {
+    /// demand and reused while the same app is browsed. Throws the typed
+    /// open error (e.g. `.appContainerRejected`) so the UI can explain it.
+    func channel(for root: Root) async throws -> LibIMobileChannel? {
         switch root {
         case .media:
             return channel
@@ -94,7 +95,7 @@ final class DeviceStore: ObservableObject {
             appChannel = nil
             appChannelBundle = bundleID
             guard let udid = connectedUDID else { return nil }
-            let opened = try? await LibIMobileChannel.connect(udid: udid, root: .app(bundleID: bundleID))
+            let opened = try await LibIMobileChannel.connect(udid: udid, root: .app(bundleID: bundleID))
             appChannel = opened
             return opened
         }

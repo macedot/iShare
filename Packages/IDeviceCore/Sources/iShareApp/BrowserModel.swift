@@ -50,9 +50,28 @@ final class BrowserModel: ObservableObject {
         // Loading flag BEFORE the channel opens: opening an app container takes
         // a moment and must show feedback immediately.
         isLoading = true
-        let channel = await store.channel(for: root)
+        let channel: LibIMobileChannel?
+        do {
+            channel = try await store.channel(for: root)
+        } catch let error as DeviceFileError {
+            isLoading = false
+            entries = []
+            errorText = Self.describe(error)
+            return
+        } catch {
+            isLoading = false
+            entries = []
+            errorText = String(describing: error)
+            return
+        }
         // Superseded while the channel was opening — the newer call owns the UI.
         guard current == generation else { return }
+        // Some apps only expose their Documents subtree (e.g. LANDrive) — land
+        // the user inside it automatically.
+        if root != .media, path == "/", let channel, channel.containerPath != "/" {
+            path = channel.containerPath
+            return // onChange(path) re-drives updateResults
+        }
         guard !query.isEmpty else {
             await listCurrent(using: channel)
             return
