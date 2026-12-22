@@ -4,7 +4,7 @@
 > browse, copy, move, rename, delete, and create files — with the minimum number of
 > dependencies, built incrementally with tiny commits, using the installed mattpocock skills.
 
-**Status:** **Phase 1 ✅ complete — engine green (27/27 tests incl. 8 real-device integration). Next: Phase 2 (app shell).**
+**Status:** **Phase 2 first cut ✅ — app shell builds, runs, browses the real device (visual check pending user). Next: Phase 4 (Finder UX).**
 **Date:** 2026-12-22 · **Machine:** macOS 26.7.5 (arm64), Xcode 27.3 active · device stack via brew · iPhone **paired over USB** ✅ (Tmac Phone, iPhone16,2, iOS 27.2) — see §11.
 
 ---
@@ -443,6 +443,8 @@ deleting all C deps) · app install/uninstall.
 - **2026-12-22 18:50** — `afcclient` round-trip green: devinfo, `ls /`, mkdir `/ishare_spike` → put → mv → info → get (**md5 identical** `9fac821f…`) → rm file → rm dir. Root matches §2 (DCIM, Downloads, Recordings, Books, Music, iTunes_Control, PhotoData, PublicStaging…).
 - **2026-12-22 18:55** — **Swift spike green** (`prototype/afc-probe`, branch `spike/afc-probe`): minimal Swift binary drives usbmuxd → lockdown handshake → AFC; mkdir/write/rename/read-back/delete all pass, unprivileged. Pattern: `module.modulemap` over brew headers/dylibs. **ADR-2 confirmed. Phase 0 closed — start Phase 1.1 (package skeleton + `CONTEXT.md`).**
 - **2026-12-22 19:3x** — **Phase 1 ✅ CLOSED.** `IDeviceCore` package: `Usbmux` (device list + event feed), `DeviceMonitor` seam (protocol, `DeviceEventDeduper`, `InMemoryMonitor`, `LibIMobileMonitor`), `Lockdown` (`IDevice`, `LockdownClient` actor, `LockdownProbe.trustState`, typed `LockdownError`), `FileChannel` seam (types, protocol, `InMemoryChannel`, `LibIMobileChannel` with chunked streams + reopen-on-error + house_arrest VendContainer roots). **27/27 tests green — 19 unit (InMemory semantics + deduper + monitor) + 8 real-device integration** (`scripts/run-integration.sh`). Device-verified surprises, folded into semantics: **AFC `MakeDir` is `mkdir -p`** (creates intermediates; fake updated); rename-to-missing-parent → `OBJECT_NOT_FOUND` 8 → `.notFound`; `VendContainer` for unknown bundle → `ApplicationLookupFailed` → `.appContainerRejected`. Divergences from plan: §10 commits 1.6–1.8 landed as one commit (single-file cohesion); `CStack` is a C target with `unsafeFlags` brew paths (systemLibrary cannot carry include flags) — Phase 6 vendoring replaces it; `yield(with:)` label + no `YieldResult` pattern-match inside actor code (toolchain quirk, documented in code); monitor continuations are id-keyed (fixes a supersession clobber-hang found by the tests themselves). Next: Phase 2.1 (app shell).
+
+- **2026-12-22 19:4x** — **Phase 2.1–2.3 first cut ✅** — SwiftUI app shell as SwiftPM executable `iShareApp` (**divergence: no .xcodeproj yet** — headless-buildable here; migrate at Phase 6 packaging if signing requires it): NavigationSplitView, device sidebar + pinned roots (All Files / Photos / Downloads / Recordings / Books), read-only listing with folder drill-down, sort menu, status bar (device name · free/total · live state incl. untrusted), live plug/unplug via `LibIMobileMonitor`. Verified: clean build, launches, stays alive with device attached, 27/27 tests still green. Hand-assembled `/tmp/iShare.app` (Info.plist + ad-hoc codesign) opened for the user — **visual confirmation pending user** (screencapture blocked: no Screen Recording permission for this shell). Phase 6 replaces the bundle step with a real one + vendored dylibs.
 
 ---
 
