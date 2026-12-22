@@ -34,6 +34,16 @@ _Avoid_: vend documents, app folder
 A queued operation (copy, move, delete, create) with progress and cancellation.
 _Avoid_: job, task, operation
 
+**Bookmark**:
+A user-saved folder path, persisted between launches and listed in the sidebar and
+Bookmarks menu for one-click navigation.
+_Avoid_: favorite, pin, saved folder
+
+**Shortcut**:
+A friendly-named alias under the device entry that opens a fixed device folder
+(Photos → /DCIM).
+_Avoid_: pinned folder, quick link
+
 **Conflict**:
 A destination Entry that already exists; resolved by policy, never silently overwritten.
 _Avoid_: collision, overwrite

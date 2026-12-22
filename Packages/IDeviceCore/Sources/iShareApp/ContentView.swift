@@ -2,14 +2,14 @@ import SwiftUI
 import FileChannel
 
 struct ContentView: View {
-    @StateObject private var store = DeviceStore()
-    @StateObject private var browser = BrowserModel()
-    @StateObject private var favorites = FavoritesStore()
-    @StateObject private var tree = FolderTreeModel()
+    @ObservedObject var store: DeviceStore
+    @ObservedObject var browser: BrowserModel
+    @ObservedObject var bookmarks: BookmarkStore
+    @ObservedObject var tree: FolderTreeModel
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(store: store, browser: browser, favorites: favorites, tree: tree)
+            SidebarView(store: store, browser: browser, bookmarks: bookmarks, tree: tree)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
             // Status bar is a layout child (not a safeAreaInset overlay) so it can
@@ -58,7 +58,7 @@ struct ContentView: View {
         } else if browser.isSearchActive && browser.searchFinished && browser.entries.isEmpty {
             ContentUnavailableView.search(text: browser.query)
         } else {
-            FileListView(browser: browser, favorites: favorites)
+            FileListView(browser: browser, bookmarks: bookmarks)
         }
     }
 
@@ -80,14 +80,14 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .navigation) {
             Button {
-                favorites.toggle(browser.path)
+                bookmarks.toggle(browser.path)
             } label: {
-                Image(systemName: favorites.isFavorite(browser.path) ? "star.fill" : "star")
+                Image(systemName: bookmarks.isBookmarked(browser.path) ? "bookmark.fill" : "bookmark")
             }
             .disabled(store.channel == nil || browser.isSearchActive)
-            .help(favorites.isFavorite(browser.path)
-                  ? "Remove current folder from Favorites"
-                  : "Add current folder to Favorites")
+            .help(bookmarks.isBookmarked(browser.path)
+                  ? "Remove current folder from Bookmarks (⌘D toggles)"
+                  : "Bookmark current folder (⌘D)")
         }
     }
 
@@ -137,16 +137,8 @@ struct ContentView: View {
 struct SidebarView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var browser: BrowserModel
-    @ObservedObject var favorites: FavoritesStore
+    @ObservedObject var bookmarks: BookmarkStore
     @ObservedObject var tree: FolderTreeModel
-
-    /// Friendly aliases for common device folders. They navigate; the tree
-    /// below carries the expandable structure.
-    private func shortcutRow(_ label: String, path: String, icon: String) -> some View {
-        Label(label, systemImage: icon)
-            .contentShape(Rectangle())
-            .onTapGesture { browser.navigate(to: path) }
-    }
 
     var body: some View {
         List {
@@ -170,31 +162,32 @@ struct SidebarView: View {
                         if tree.rootFolders.isEmpty {
                             HStack { ProgressView().controlSize(.mini); Text(" ").font(.caption) }
                         } else {
-                            FolderTreeNodes(
-                                folders: tree.rootFolders,
-                                depth: 0,
-                                tree: tree,
-                                browser: browser,
-                                channel: store.channel
-                            )
+                        FolderTreeNodes(
+                            folders: tree.rootFolders,
+                            depth: 0,
+                            tree: tree,
+                            browser: browser,
+                            bookmarks: bookmarks,
+                            channel: store.channel
+                        )
                         }
                     }
                 }
             }
-            Section("Favorites") {
-                if favorites.paths.isEmpty {
-                    Text("Star a folder to pin it here")
+            Section("Bookmarks") {
+                if bookmarks.paths.isEmpty {
+                    Text("Bookmark folders with ⌘D or the ★ button")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(favorites.paths, id: \.self) { path in
+                    ForEach(bookmarks.paths, id: \.self) { path in
                         Label(path == "/" ? "Device root" : (path as NSString).lastPathComponent,
-                              systemImage: "star.fill")
+                              systemImage: "bookmark.fill")
                             .contentShape(Rectangle())
                             .onTapGesture { browser.navigate(to: path) }
                             .contextMenu {
-                                Button("Remove from Favorites", role: .destructive) {
-                                    favorites.remove(path)
+                                Button("Remove from Bookmarks", role: .destructive) {
+                                    bookmarks.remove(path)
                                 }
                             }
                     }
@@ -202,6 +195,14 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+    }
+
+    /// Friendly aliases for common device folders. They navigate; the tree
+    /// below carries the expandable structure.
+    private func shortcutRow(_ label: String, path: String, icon: String) -> some View {
+        Label(label, systemImage: icon)
+            .contentShape(Rectangle())
+            .onTapGesture { browser.navigate(to: path) }
     }
 }
 
@@ -212,11 +213,13 @@ struct FolderTreeNodes: View {
     let depth: Int
     @ObservedObject var tree: FolderTreeModel
     @ObservedObject var browser: BrowserModel
+    @ObservedObject var bookmarks: BookmarkStore
     let channel: LibIMobileChannel?
 
     var body: some View {
         ForEach(folders) { folder in
-            FolderTreeRow(entry: folder, depth: depth, tree: tree, browser: browser, channel: channel)
+            FolderTreeRow(entry: folder, depth: depth, tree: tree, browser: browser,
+                          bookmarks: bookmarks, channel: channel)
         }
     }
 }
@@ -226,6 +229,7 @@ struct FolderTreeRow: View {
     let depth: Int
     @ObservedObject var tree: FolderTreeModel
     @ObservedObject var browser: BrowserModel
+    @ObservedObject var bookmarks: BookmarkStore
     let channel: LibIMobileChannel?
 
     private var isExpanded: Bool { tree.expanded.contains(entry.path) }
@@ -260,17 +264,21 @@ struct FolderTreeRow: View {
                 Button("Expand", systemImage: "chevron.down") {
                     tree.toggle(entry.path, channel: channel)
                 }
+                Button("Bookmark", systemImage: "bookmark.fill") {
+                    bookmarks.toggle(entry.path)
+                }
             }
 
             if isExpanded {
                 if let children = tree.children(of: entry.path) {
-                    FolderTreeNodes(
-                        folders: children,
-                        depth: depth + 1,
-                        tree: tree,
-                        browser: browser,
-                        channel: channel
-                    )
+                        FolderTreeNodes(
+                            folders: children,
+                            depth: depth + 1,
+                            tree: tree,
+                            browser: browser,
+                            bookmarks: bookmarks,
+                            channel: channel
+                        )
                 } else {
                     HStack {
                         ProgressView().controlSize(.mini)
@@ -285,7 +293,7 @@ struct FolderTreeRow: View {
 
 struct FileListView: View {
     @ObservedObject var browser: BrowserModel
-    @ObservedObject var favorites: FavoritesStore
+    @ObservedObject var bookmarks: BookmarkStore
 
     var body: some View {
         List(browser.entries) { entry in
@@ -307,10 +315,10 @@ struct FileListView: View {
             .contextMenu {
                 if entry.kind == .directory {
                     Button(
-                        favorites.isFavorite(entry.path) ? "Remove from Favorites" : "Add to Favorites",
-                        systemImage: favorites.isFavorite(entry.path) ? "star.slash" : "star"
+                        bookmarks.isBookmarked(entry.path) ? "Remove from Bookmarks" : "Add to Bookmarks",
+                        systemImage: bookmarks.isBookmarked(entry.path) ? "bookmark.slash" : "bookmark"
                     ) {
-                        favorites.toggle(entry.path)
+                        bookmarks.toggle(entry.path)
                     }
                     Button("Open", systemImage: "folder") { browser.open(entry) }
                 }
