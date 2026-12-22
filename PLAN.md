@@ -456,6 +456,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:2x** — **Sidebar final form per user: "tree structures on the left: NO. only shortcuts."** Removed the expandable shortcut tree and FolderTreeModel entirely. Device section = plain shortcut rows (Photos/Downloads/Recordings/Books + All Files), Bookmarks section unchanged. Remote `github.com/macedot/ishare` added and pushed.
 
+- **2026-12-22 20:2x** — **Remote added & pushed: `github.com/macedot/ishare`.** Gotcha: the GitHub repo was created with **SHA-256 object format**, our local repo was SHA-1 → push rejected with `mismatched algorithms`. Fixed by migrating local history via `git fast-export --all | git fast-import` into a fresh `git init --object-format=sha256` repo (preserves all commits/messages/authors/dates + the spike branch), rebasing onto the remote's initial commit (`-X ours` for the `.gitignore` add/add conflict, then appended `.DS_Store` to the GitHub Swift template). Local repo is now SHA-256 and tracks `origin/main`; `spike/afc-probe` pushed too. ⚠ Note: any other local clones of this project must be re-cloned (hash formats differ).
+
 ---
 
 ## 12. Risks & mitigations
