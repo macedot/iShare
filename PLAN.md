@@ -460,6 +460,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:3x** — **Phase 5 (Apps section) pulled forward ✅** — installation_proxy browse (full metadata — a restricted ReturnAttributes request omits the flag), filtered to `UIFileSharingEnabled` apps (25 on the test device), per-root browsing (BrowserModel carries Root; history entries carry root+path; DeviceStore caches one app-container channel). LANDrive paradox noted: its metadata declares File Sharing, but house_arrest lookup fails (`InstallationLookupFailed`) — likely offloaded/edge case; clicking it surfaces the typed "iOS blocks this app's folders" message. Suite 36/36 with device. All Files merged into the shortcuts group per user note.
 
+- **2026-12-22 20:4x** — **LANDrive data FOUND and browsable ✅.** User-reported missing Music folder located at `Documents/LANdrive/Music/` inside the app container (artist library: Fleetwood Mac, Deep Purple, Daft Punk, Joe Satriani…; container also has `Downloads`, `The Stormlight Archive`, `TG-DVD`, `Music-Compilations`). Root cause of the earlier block: LANDrive's VendContainer lookup fails (`InstallationLookupFailed`) despite `UIFileSharingEnabled=true` — but **VendDocuments works and exposes exactly the Documents subtree** (device-verified: container root/Library/tmp denied, Documents readable). `LibIMobileChannel` now falls back VendContainer → VendDocuments per app, exposes `containerPath`, and the browser auto-lands in `/Documents` (loading spinner included). Regression test `testLANDriveContainerOpensViaDocumentsFallback` green on device. In-app path: **Apps → LAN drive → LANdrive → Music**; suggest bookmarking it with ⌘D.
+
 ---
 
 ## 12. Risks & mitigations
