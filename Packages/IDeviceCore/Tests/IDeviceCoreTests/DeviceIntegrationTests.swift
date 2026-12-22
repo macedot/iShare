@@ -142,6 +142,26 @@ final class DeviceIntegrationTests: XCTestCase {
         }
     }
 
+    func testSearchFindsDCIMFromRoot() async throws {
+        let channel = try await makeChannel(try requireDevice())
+        var results: [Entry] = []
+        for try await entry in channel.search(from: "/", query: "dcim", options: SearchOptions(maxResults: 50)) {
+            results.append(entry)
+            if results.count >= 50 { break }
+        }
+        XCTAssertTrue(results.contains { $0.path == "/DCIM" && $0.kind == .directory },
+                      "expected /DCIM among \(results.map(\.path))")
+    }
+
+    func testSearchNoMatchesFinishesEmpty() async throws {
+        let channel = try await makeChannel(try requireDevice())
+        var results: [Entry] = []
+        for try await entry in channel.search(from: "/DCIM", query: "ishare_definitely_absent_xyz") {
+            results.append(entry)
+        }
+        XCTAssertTrue(results.isEmpty)
+    }
+
     private func chunked(_ data: Data, size: Int) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { continuation in
             var offset = 0

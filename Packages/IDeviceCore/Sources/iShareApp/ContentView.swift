@@ -11,15 +11,25 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220)
         } detail: {
             detail
+                .searchable(
+                    text: $browser.query,
+                    placement: .toolbar,
+                    prompt: Text("Search in current folder")
+                )
         }
         .safeAreaInset(edge: .bottom) { statusBar }
-        .onAppear { store.start() }
+        .onAppear {
+            store.start()
+            Task { await browser.updateResults(using: store.channel) }
+        }
         .onChange(of: store.state) { _, newState in
-            if case .connected = newState {
-                Task { await browser.load(using: store.channel) }
-            } else {
-                Task { await browser.load(using: nil) }
-            }
+            Task { await browser.updateResults(using: store.channel) }
+        }
+        .onChange(of: browser.query) { _, _ in
+            Task { await browser.updateResults(using: store.channel) }
+        }
+        .onChange(of: browser.path) { _, _ in
+            Task { await browser.updateResults(using: store.channel) }
         }
     }
 
@@ -31,20 +41,27 @@ struct ContentView: View {
                                        systemImage: "exclamationmark.triangle",
                                        description: Text(errorText))
             } else if browser.isLoading && browser.entries.isEmpty {
-                ProgressView("Reading device…")
+                ProgressView(browser.isSearchActive ? "Searching…" : "Reading device…")
+            } else if browser.isSearchActive && browser.searchFinished && browser.entries.isEmpty {
+                ContentUnavailableView.search(text: browser.query)
             } else {
                 FileListView(browser: browser, channel: store.channel)
             }
         }
-        .navigationTitle(browser.path == "/" ? (store.deviceName ?? "Device") : (browser.path as NSString).lastPathComponent)
+        .navigationTitle(title)
         .toolbar { backButton }
+    }
+
+    private var title: String {
+        if browser.isSearchActive { return "Search: \(browser.query)" }
+        return browser.path == "/" ? (store.deviceName ?? "Device") : (browser.path as NSString).lastPathComponent
     }
 
     @ToolbarContentBuilder
     private var backButton: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button {
-                Task { await browser.goUp(using: store.channel) }
+                browser.goUp()
             } label: {
                 Image(systemName: "chevron.backward")
             }
@@ -63,7 +80,7 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             if browser.isLoading { ProgressView().controlSize(.small) }
-            Text("\(browser.entries.count) items")
+            Text(countText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Picker("Sort", selection: $browser.sortKey) {
@@ -77,6 +94,12 @@ struct ContentView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+
+    private var countText: String {
+        if browser.isSearching { return "searching…" }
+        if browser.isSearchActive { return "\(browser.entries.count) results" }
+        return "\(browser.entries.count) items"
     }
 
     private var statusColor: Color {
@@ -105,12 +128,7 @@ struct SidebarView: View {
     var body: some View {
         List(selection: Binding(
             get: { browser.path },
-            set: { newPath in
-                Task {
-                    browser.path = newPath
-                    await browser.load(using: store.channel)
-                }
-            })) {
+            set: { browser.navigate(to: $0) })) {
             Section("Device") {
                 if store.devices.isEmpty {
                     Text("No device").foregroundStyle(.secondary)
@@ -140,27 +158,35 @@ struct FileListView: View {
                     .foregroundStyle(entry.kind == .directory ? Color.accentColor : .secondary)
                 VStack(alignment: .leading) {
                     Text(entry.name)
-                    if entry.kind == .file {
-                        Text("\(ByteCountFormatter.string(fromByteCount: entry.size ?? 0)) · \(Self.dateText(entry.modifiedAt))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(subtitle(for: entry))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
-                Task { await browser.open(entry, using: channel) }
+                browser.open(entry)
             }
         }
         .listStyle(.inset)
         .overlay {
-            if browser.entries.isEmpty {
+            if browser.entries.isEmpty && !browser.isSearchActive {
                 ContentUnavailableView("Empty folder",
                                        systemImage: "folder",
                                        description: Text("Nothing in \(browser.path)"))
             }
         }
+    }
+
+    private func subtitle(for entry: Entry) -> String {
+        if browser.isSearchActive {
+            return "in \(browser.relativeDirectory(of: entry))"
+        }
+        if entry.kind == .file {
+            return "\(ByteCountFormatter.string(fromByteCount: entry.size ?? 0)) · \(Self.dateText(entry.modifiedAt))"
+        }
+        return ""
     }
 
     static func dateText(_ date: Date?) -> String {

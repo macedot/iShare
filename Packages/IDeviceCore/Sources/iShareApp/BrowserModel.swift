@@ -1,12 +1,17 @@
 import SwiftUI
 import FileChannel
 
-/// Browse state for one channel (Phase 2: read-only listing).
+/// Browse state for one channel (Phase 2: read-only listing; Phase 4.0:
+/// recursive search from the current path).
 @MainActor
 final class BrowserModel: ObservableObject {
     @Published var path = "/"
+    @Published var query = ""
     @Published var entries: [Entry] = []
     @Published var isLoading = false
+    @Published var isSearching = false
+    /// True when the last search ran to completion (vs superseded).
+    @Published var searchFinished = false
     @Published var errorText: String?
 
     enum SortKey: String, CaseIterable {
@@ -15,11 +20,34 @@ final class BrowserModel: ObservableObject {
         case modified = "Date Modified"
     }
 
-    @Published var sortKey: SortKey = .name {
-        didSet { entries = Self.sorted(entries, by: sortKey) }
+    @Published var sortKey: SortKey = .name
+
+    private var searchTask: Task<Void, Never>?
+    private var generation = 0
+
+    var isSearchActive: Bool { !query.isEmpty }
+
+    /// Single entry point driving the content: plain listing when the query is
+    /// empty, debounced streaming search otherwise. Call on query, path, or
+    /// connection changes.
+    func updateResults(using channel: LibIMobileChannel?) async {
+        generation += 1
+        let current = generation
+        searchTask?.cancel()
+        guard !query.isEmpty else {
+            await listCurrent(using: channel)
+            return
+        }
+        let term = query
+        let searchPath = path
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await self?.search(term, from: searchPath, generation: current, using: channel)
+        }
     }
 
-    func load(using channel: LibIMobileChannel?) async {
+    private func listCurrent(using channel: LibIMobileChannel?) async {
         guard let channel else {
             entries = []
             errorText = nil
@@ -34,21 +62,62 @@ final class BrowserModel: ObservableObject {
             entries = []
             errorText = Self.describe(error)
         } catch {
+            entries = []
             errorText = String(describing: error)
         }
     }
 
-    func open(_ entry: Entry, using channel: LibIMobileChannel?) async {
-        guard entry.kind == .directory else { return }
-        path = entry.path
-        await load(using: channel)
+    private func search(
+        _ term: String, from root: String, generation currentGeneration: Int,
+        using channel: LibIMobileChannel?
+    ) async {
+        guard let channel, currentGeneration == generation else { return }
+        isLoading = true
+        isSearching = true
+        searchFinished = false
+        entries = []
+        errorText = nil
+        defer { isLoading = false; isSearching = false }
+        do {
+            for try await entry in channel.search(from: root, query: term) {
+                guard !Task.isCancelled else { return }
+                entries.append(entry)
+            }
+            searchFinished = true
+        } catch is CancellationError {
+            return // superseded by a newer query/path
+        } catch let error as DeviceFileError {
+            errorText = Self.describe(error)
+        } catch {
+            errorText = String(describing: error)
+        }
     }
 
-    func goUp(using channel: LibIMobileChannel?) async {
+    /// Navigate to a folder; clears any active search.
+    func navigate(to newPath: String) {
+        path = newPath
+        query = ""
+    }
+
+    func open(_ entry: Entry) {
+        guard entry.kind == .directory else { return }
+        navigate(to: entry.path)
+    }
+
+    func goUp() {
         guard path != "/" else { return }
         path = (path as NSString).deletingLastPathComponent
         if path.isEmpty { path = "/" }
-        await load(using: channel)
+        query = ""
+    }
+
+    /// Directory portion of a result, relative to the searched path — shown so
+    /// search results are distinguishable from plain listings.
+    func relativeDirectory(of entry: Entry) -> String {
+        let prefix = path == "/" ? "/" : path + "/"
+        let relative = entry.path.hasPrefix(prefix) ? String(entry.path.dropFirst(prefix.count)) : entry.path
+        let directory = (relative as NSString).deletingLastPathComponent
+        return directory.isEmpty ? path : directory
     }
 
     nonisolated static func sorted(_ entries: [Entry], by key: SortKey) -> [Entry] {

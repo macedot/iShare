@@ -229,4 +229,69 @@ final class InMemoryChannelTests: XCTestCase {
         XCTAssertEqual(info.model, "Test iPhone")
         XCTAssertEqual(info.freeBytes, 1234)
     }
+
+    // MARK: Search (recursive, breadth-first, case-insensitive)
+
+    private func collect(_ stream: AsyncThrowingStream<Entry, Error>, limit: Int = 100) async throws -> [Entry] {
+        var out: [Entry] = []
+        for try await entry in stream {
+            out.append(entry)
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
+    func testSearchFindsNestedMatchesBreadthFirst() async throws {
+        let channel = InMemoryChannel()
+        await channel.seedDirectory("/a/b/c")
+        await channel.seedFile("/a/b/file1.txt", data: Data([1]))
+        await channel.seedFile("/a/Photo1.jpg", data: Data([1]))
+        await channel.seedFile("/top.txt", data: Data([1]))
+        await channel.seedFile("/a/b/c/deep.png", data: Data([1]))
+
+        let results = try await collect(channel.search(from: "/", query: "1"))
+        // BFS from /: /a (no match) → Photo1.jpg (match), then /a/b → file1.txt.
+        XCTAssertEqual(results.map(\.path), ["/a/Photo1.jpg", "/a/b/file1.txt"])
+    }
+
+    func testSearchIsCaseInsensitive() async throws {
+        let channel = InMemoryChannel()
+        await channel.seedFile("/a/Photo1.jpg", data: Data([1]))
+        let results = try await collect(channel.search(from: "/", query: "PHOTO"))
+        XCTAssertEqual(results.map(\.path), ["/a/Photo1.jpg"])
+    }
+
+    func testSearchMatchesDirectories() async throws {
+        let channel = InMemoryChannel()
+        await channel.seedDirectory("/DCIM/100APPLE")
+        let results = try await collect(channel.search(from: "/", query: "dcim"))
+        XCTAssertEqual(results.map(\.path), ["/DCIM"])
+        XCTAssertEqual(results.first?.kind, .directory)
+    }
+
+    func testSearchRespectsMaxResults() async throws {
+        let channel = InMemoryChannel()
+        await channel.seedFile("/x1", data: Data([1]))
+        await channel.seedFile("/x2", data: Data([1]))
+        await channel.seedFile("/x3", data: Data([1]))
+        let results = try await collect(
+            channel.search(from: "/", query: "x", options: SearchOptions(maxResults: 2)))
+        XCTAssertEqual(results.count, 2)
+    }
+
+    func testSearchFromSubdirectoryOnlySearchesSubtree() async throws {
+        let channel = InMemoryChannel()
+        await channel.seedDirectory("/a")
+        await channel.seedFile("/outside.txt", data: Data([1]))
+        await channel.seedFile("/a/inside.txt", data: Data([1]))
+        let results = try await collect(channel.search(from: "/a", query: "txt"))
+        XCTAssertEqual(results.map(\.path), ["/a/inside.txt"])
+    }
+
+    func testSearchNoMatchesFinishesEmpty() async throws {
+        let channel = InMemoryChannel()
+        await channel.seedFile("/hello.txt", data: Data([1]))
+        let results = try await collect(channel.search(from: "/", query: "zzz"))
+        XCTAssertTrue(results.isEmpty)
+    }
 }
