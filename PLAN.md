@@ -448,6 +448,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 19:5x** — **Phase 4.0: search from current path ✅ (user-requested, inserted before Phase 3).** `FileChannel.search(from:query:options:)` — default implementation BFS-walks `list(_:)`, so every adapter (fake + real) gets search for free; breadth-first so shallow matches arrive first; results capped (500), cancellable, unreadable folders skipped. UI: `.searchable` toolbar field (Finder-style), 300 ms debounce, streaming results with per-row location subtitle, "n results / searching…" status, `No results` empty state; navigating clears the query. 6 unit tests + 2 device integration tests green; **full suite 35/35 with device attached**. Flake noted: one full-suite run showed 2 transient integration failures under multi-channel device contention (52 s run) — two consecutive full reruns green; Phase 3 will serialize integration device access. User feedback queued from dogfooding: sidebar folder-structure placement, status-bar/last-item layout, folder bookmarks, app icon (`clean-and-modern-app-1.jpg`).
 
+- **2026-12-22 20:0x** — **Dogfooding round 2 ✅** (screenshot-verified): sidebar restructured per user — section header IS the device name; shortcut aliases (Photos/Downloads/Recordings/Books) merged under it; expandable structure rooted at `/` below (FolderTreeModel: lazy children, ancestors of current path auto-expanded, current folder highlighted); global "Folders" section removed (multi-device-ready layout — actual multi-device channels still Phase 3+); status bar confirmed inside the detail layout. Search field retained in toolbar. Suite 35/35.
+
 ---
 
 ## 12. Risks & mitigations
