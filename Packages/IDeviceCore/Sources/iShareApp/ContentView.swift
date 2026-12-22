@@ -30,16 +30,19 @@ struct ContentView: View {
         }
         .onAppear {
             store.start()
-            Task { await browser.updateResults(using: store.channel) }
+            Task { await browser.updateResults(using: store) }
         }
         .onChange(of: store.state) { _, _ in
-            Task { await browser.updateResults(using: store.channel) }
+            Task { await browser.updateResults(using: store) }
+        }
+        .onChange(of: browser.root) { _, _ in
+            Task { await browser.updateResults(using: store) }
         }
         .onChange(of: browser.path) { _, _ in
-            Task { await browser.updateResults(using: store.channel) }
+            Task { await browser.updateResults(using: store) }
         }
         .onChange(of: browser.query) { _, _ in
-            Task { await browser.updateResults(using: store.channel) }
+            Task { await browser.updateResults(using: store) }
         }
     }
 
@@ -60,6 +63,7 @@ struct ContentView: View {
 
     private var title: String {
         if browser.isSearchActive { return "Search: \(browser.query)" }
+        if browser.root != .media { return browser.rootName ?? "App" }
         return browser.path == "/" ? (store.deviceName ?? "Device") : (browser.path as NSString).lastPathComponent
     }
 
@@ -161,6 +165,7 @@ struct SidebarView: View {
         ("Downloads", "/Downloads", "arrow.down.circle"),
         ("Recordings", "/Recordings", "waveform"),
         ("Books", "/Books", "book"),
+        ("All Files", "/", "folder"),
     ]
 
     var body: some View {
@@ -176,10 +181,26 @@ struct SidebarView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { browser.navigate(to: shortcut.path) }
                     }
-                    Divider()
-                    Label("All Files", systemImage: "folder")
-                        .contentShape(Rectangle())
-                        .onTapGesture { browser.navigate(to: "/") }
+                    Text("Apps")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    if store.appsLoading {
+                        HStack { ProgressView().controlSize(.mini); Text(" ").font(.caption) }
+                    } else if store.apps.isEmpty {
+                        Text("No File-Sharing apps installed")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        ForEach(store.apps) { app in
+                            Label(app.name, systemImage: "square.grid.2x2")
+                                .lineLimit(1)
+                                .contentShape(Rectangle())
+                                .onTapGesture { browser.openApp(app) }
+                                .contextMenu {
+                                    Button("Open", systemImage: "folder") { browser.openApp(app) }
+                                }
+                        }
+                    }
                 }
             }
             Section("Bookmarks") {

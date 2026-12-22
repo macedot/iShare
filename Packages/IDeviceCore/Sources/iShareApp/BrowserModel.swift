@@ -1,14 +1,24 @@
 import SwiftUI
 import FileChannel
+import Lockdown
+
+/// One position in navigation history: which Root and which path.
+struct HistoryEntry: Equatable, Sendable {
+    let root: Root
+    let path: String
+}
 
 /// Browse state for one channel (Phase 2: read-only listing; Phase 4.0:
 /// recursive search from the current path).
 @MainActor
 final class BrowserModel: ObservableObject {
+    @Published var root: Root = .media
+    /// Display name when browsing an app container.
+    @Published var rootName: String?
     @Published var path = "/"
     @Published var query = ""
-    /// Navigation history (paths) and the current position in it.
-    @Published private(set) var history: [String] = ["/"]
+    /// Navigation history (root + path) and the current position in it.
+    @Published private(set) var history: [HistoryEntry] = [HistoryEntry(root: .media, path: "/")]
     @Published private(set) var historyIndex = 0
     @Published var entries: [Entry] = []
     @Published var isLoading = false
@@ -31,12 +41,13 @@ final class BrowserModel: ObservableObject {
     var isSearchActive: Bool { !query.isEmpty }
 
     /// Single entry point driving the content: plain listing when the query is
-    /// empty, debounced streaming search otherwise. Call on query, path, or
-    /// connection changes.
-    func updateResults(using channel: LibIMobileChannel?) async {
+    /// empty, debounced streaming search otherwise. Call on query, path, root,
+    /// or connection changes.
+    func updateResults(using store: DeviceStore) async {
         generation += 1
         let current = generation
         searchTask?.cancel()
+        let channel = await store.channel(for: root)
         guard !query.isEmpty else {
             await listCurrent(using: channel)
             return
@@ -100,26 +111,43 @@ final class BrowserModel: ObservableObject {
     var canGoForward: Bool { historyIndex < history.count - 1 }
 
     /// Navigate to a folder; records history and clears any active search.
-    func navigate(to newPath: String) {
-        guard newPath != path else { return }
+    func navigate(to newPath: String, root newRoot: Root = .media) {
+        guard newPath != path || newRoot != root else { return }
         history = Array(history[0...historyIndex]) // drop forward entries on branch
-        history.append(newPath)
+        history.append(HistoryEntry(root: newRoot, path: newPath))
         historyIndex = history.count - 1
+        root = newRoot
+        if newRoot != .media { rootName = nil } // caller sets the app name
         path = newPath
+        query = ""
+    }
+
+    /// Opens an app's container as the active root.
+    func openApp(_ app: InstalledApp) {
+        root = .app(bundleID: app.bundleID)
+        rootName = app.name
+        history = Array(history[0...historyIndex])
+        history.append(HistoryEntry(root: root, path: "/"))
+        historyIndex = history.count - 1
+        path = "/"
         query = ""
     }
 
     func goBack() {
         guard canGoBack else { return }
         historyIndex -= 1
-        path = history[historyIndex]
+        let entry = history[historyIndex]
+        root = entry.root
+        path = entry.path
         query = ""
     }
 
     func goForward() {
         guard canGoForward else { return }
         historyIndex += 1
-        path = history[historyIndex]
+        let entry = history[historyIndex]
+        root = entry.root
+        path = entry.path
         query = ""
     }
 
@@ -168,7 +196,8 @@ final class BrowserModel: ObservableObject {
         case .isDirectory: return "Expected a file, found a folder."
         case .invalidArgument: return "Invalid path."
         case .busy: return "The item is busy on the device."
-        case .appContainerRejected(let reason): return "App container unavailable: \(reason)"
+        case .appContainerRejected(let reason):
+            return "iOS blocks this app's folders (the app does not enable File Sharing: \(reason))."
         case .io(let message): return "Device error: \(message)"
         }
     }

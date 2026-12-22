@@ -162,6 +162,13 @@ final class DeviceIntegrationTests: XCTestCase {
         XCTAssertTrue(results.isEmpty)
     }
 
+    func testUserAppsReturnsInstalledApps() async throws {
+        let udid = try requireDevice()
+        let apps = try await AppCenter.userApps(device: IDevice(udid: udid))
+        XCTAssertFalse(apps.isEmpty, "device reports no user apps")
+        XCTAssertTrue(apps.allSatisfy { !$0.bundleID.isEmpty && !$0.name.isEmpty })
+    }
+
     private func chunked(_ data: Data, size: Int) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { continuation in
             var offset = 0

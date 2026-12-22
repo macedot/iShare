@@ -3,6 +3,7 @@ module CStack {
     header "/opt/homebrew/include/libimobiledevice/lockdown.h"
     header "/opt/homebrew/include/libimobiledevice/afc.h"
     header "/opt/homebrew/include/libimobiledevice/house_arrest.h"
+    header "/opt/homebrew/include/libimobiledevice/installation_proxy.h"
     header "/opt/homebrew/include/usbmuxd.h"
     link "imobiledevice-1.0"
     link "usbmuxd-2.0"

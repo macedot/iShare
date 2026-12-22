@@ -12,16 +12,25 @@ enum ConnectionState: Equatable {
     case failed(String)
 }
 
-/// Owns device discovery and the media-root channel (Phase 2 scope: one
-/// device, media root only; app roots arrive with Phase 5).
+/// Owns device discovery and the open channels (media root + one app root).
 @MainActor
 final class DeviceStore: ObservableObject {
     @Published var devices: [String] = []
     @Published var state: ConnectionState = .noDevice
     @Published var deviceName: String?
     @Published var deviceInfo: DeviceInfo?
-    /// Non-nil whenever `state == .connected`.
+    /// File-Sharing apps (sidebar Apps section).
+    @Published var apps: [InstalledApp] = []
+    @Published var appsLoading = false
+
+    /// The media-root channel; non-nil whenever `state == .connected`.
     private(set) var channel: LibIMobileChannel?
+    private(set) var connectedUDID: String?
+
+    /// At most one app-container channel at a time (reopened when the user
+    /// picks a different app).
+    private var appChannel: LibIMobileChannel?
+    private var appChannelBundle: String?
 
     private let monitor: DeviceMonitor = LibIMobileMonitor()
     private var monitorTask: Task<Void, Never>?
@@ -46,9 +55,10 @@ final class DeviceStore: ObservableObject {
         case .disconnected(let udid):
             devices.removeAll { $0 == udid }
             if channel != nil, devices.isEmpty {
-                channel = nil
+                Task { await dropChannels() }
                 deviceName = nil
                 deviceInfo = nil
+                apps = []
                 state = .noDevice
             }
         }
@@ -59,14 +69,54 @@ final class DeviceStore: ObservableObject {
         do {
             let channel = try await LibIMobileChannel.connect(udid: udid)
             self.channel = channel
+            connectedUDID = udid
             let client = try LockdownClient(device: IDevice(udid: udid))
             deviceName = (try? await client.deviceName()) ?? udid
             deviceInfo = try? await channel.deviceInfo()
             state = .connected
+            await loadApps()
         } catch DeviceFileError.untrustedPairing, LockdownError.untrustedPairing {
             state = .untrusted
         } catch {
             state = .failed(String(describing: error))
+        }
+    }
+
+    /// The channel matching the requested root. App channels are opened on
+    /// demand and reused while the same app is browsed.
+    func channel(for root: Root) async -> LibIMobileChannel? {
+        switch root {
+        case .media:
+            return channel
+        case .app(let bundleID):
+            if bundleID == appChannelBundle, let appChannel { return appChannel }
+            if let old = appChannel { try? await old.close() }
+            appChannel = nil
+            appChannelBundle = bundleID
+            guard let udid = connectedUDID else { return nil }
+            let opened = try? await LibIMobileChannel.connect(udid: udid, root: .app(bundleID: bundleID))
+            appChannel = opened
+            return opened
+        }
+    }
+
+    private func dropChannels() async {
+        try? await appChannel?.close()
+        appChannel = nil
+        appChannelBundle = nil
+        try? await channel?.close()
+        channel = nil
+        connectedUDID = nil
+    }
+
+    private func loadApps() async {
+        guard let udid = connectedUDID, !appsLoading else { return }
+        appsLoading = true
+        defer { appsLoading = false }
+        do {
+            apps = try await AppCenter.userApps(device: IDevice(udid: udid))
+        } catch {
+            apps = []
         }
     }
 
