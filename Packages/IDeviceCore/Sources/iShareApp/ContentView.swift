@@ -160,12 +160,13 @@ struct SidebarView: View {
     @ObservedObject var bookmarks: BookmarkStore
 
     /// Plain shortcuts only — no tree, no expansion (user feedback).
+    /// All Files (the root) sits first, right next to the device name.
     private let shortcuts: [(label: String, path: String, icon: String)] = [
+        ("All Files", "/", "folder"),
         ("Photos", "/DCIM", "photo.on.rectangle"),
         ("Downloads", "/Downloads", "arrow.down.circle"),
         ("Recordings", "/Recordings", "waveform"),
         ("Books", "/Books", "book"),
-        ("All Files", "/", "folder"),
     ]
 
     var body: some View {
