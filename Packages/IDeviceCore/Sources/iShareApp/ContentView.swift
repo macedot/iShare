@@ -5,11 +5,10 @@ struct ContentView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var browser: BrowserModel
     @ObservedObject var bookmarks: BookmarkStore
-    @ObservedObject var tree: FolderTreeModel
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(store: store, browser: browser, bookmarks: bookmarks, tree: tree)
+            SidebarView(store: store, browser: browser, bookmarks: bookmarks)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
             // Status bar is a layout child (not a safeAreaInset overlay) so it can
@@ -29,18 +28,11 @@ struct ContentView: View {
             store.start()
             Task { await browser.updateResults(using: store.channel) }
         }
-        .onChange(of: store.state) { _, newState in
-            Task {
-                await browser.updateResults(using: store.channel)
-                await tree.reloadRoot(using: store.channel)
-                await tree.reveal(browser.path, using: store.channel)
-            }
+        .onChange(of: store.state) { _, _ in
+            Task { await browser.updateResults(using: store.channel) }
         }
-        .onChange(of: browser.path) { _, newPath in
-            Task {
-                await browser.updateResults(using: store.channel)
-                await tree.reveal(newPath, using: store.channel)
-            }
+        .onChange(of: browser.path) { _, _ in
+            Task { await browser.updateResults(using: store.channel) }
         }
         .onChange(of: browser.query) { _, _ in
             Task { await browser.updateResults(using: store.channel) }
@@ -138,40 +130,34 @@ struct SidebarView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var browser: BrowserModel
     @ObservedObject var bookmarks: BookmarkStore
-    @ObservedObject var tree: FolderTreeModel
+    // Expansion state for the shortcut tree below the device.
+    @StateObject private var tree = FolderTreeModel()
 
     var body: some View {
         List {
             // Everything for a device lives under its own name — shortcuts and
-            // structure together — because there can be more than one device.
-            // (Phase 4.0 dogfooding feedback #5.)
+            // their expansion together — because there can be more than one
+            // device. No separate raw-structure section (feedback #5).
             Section(store.devices.isEmpty ? "Device" : (store.deviceName ?? store.devices[0])) {
                 if store.devices.isEmpty {
                     Text("No device connected — plug in your iPhone").foregroundStyle(.secondary)
                 } else {
-                    shortcutRow("Photos", path: "/DCIM", icon: "photo.on.rectangle")
-                    shortcutRow("Downloads", path: "/Downloads", icon: "arrow.down.circle")
-                    shortcutRow("Recordings", path: "/Recordings", icon: "waveform")
-                    shortcutRow("Books", path: "/Books", icon: "book")
+                    ShortcutRow(
+                        label: "Photos", path: "/DCIM", icon: "photo.on.rectangle",
+                        tree: tree, browser: browser, bookmarks: bookmarks, channel: store.channel)
+                    ShortcutRow(
+                        label: "Downloads", path: "/Downloads", icon: "arrow.down.circle",
+                        tree: tree, browser: browser, bookmarks: bookmarks, channel: store.channel)
+                    ShortcutRow(
+                        label: "Recordings", path: "/Recordings", icon: "waveform",
+                        tree: tree, browser: browser, bookmarks: bookmarks, channel: store.channel)
+                    ShortcutRow(
+                        label: "Books", path: "/Books", icon: "book",
+                        tree: tree, browser: browser, bookmarks: bookmarks, channel: store.channel)
 
                     Divider()
 
-                    // The full folder structure, rooted at "/", lazy-loaded,
-                    // ancestors of the current path kept expanded.
-                    if store.channel != nil {
-                        if tree.rootFolders.isEmpty {
-                            HStack { ProgressView().controlSize(.mini); Text(" ").font(.caption) }
-                        } else {
-                        FolderTreeNodes(
-                            folders: tree.rootFolders,
-                            depth: 0,
-                            tree: tree,
-                            browser: browser,
-                            bookmarks: bookmarks,
-                            channel: store.channel
-                        )
-                        }
-                    }
+                    allFilesRow
                 }
             }
             Section("Bookmarks") {
@@ -197,12 +183,89 @@ struct SidebarView: View {
         .listStyle(.sidebar)
     }
 
-    /// Friendly aliases for common device folders. They navigate; the tree
-    /// below carries the expandable structure.
-    private func shortcutRow(_ label: String, path: String, icon: String) -> some View {
-        Label(label, systemImage: icon)
+    private var allFilesRow: some View {
+        Label("All Files", systemImage: "folder")
             .contentShape(Rectangle())
-            .onTapGesture { browser.navigate(to: path) }
+            .onTapGesture { browser.navigate(to: "/") }
+            .contextMenu {
+                Button("Open", systemImage: "folder") { browser.navigate(to: "/") }
+            }
+    }
+
+    /// Friendly aliases for common device folders, expandable into a tree of
+    /// that folder's contents.
+    private func shortcutRow(
+        _ label: String, path: String, icon: String
+    ) -> some View {
+        ShortcutRow(
+            label: label, path: path, icon: icon,
+            tree: tree, browser: browser, bookmarks: bookmarks, channel: store.channel)
+    }
+}
+
+/// One expandable shortcut under the device: chevron expands into the folder's
+/// subfolders (which are themselves expandable), clicking the label navigates.
+struct ShortcutRow: View {
+    let label: String
+    let path: String
+    let icon: String
+    @ObservedObject var tree: FolderTreeModel
+    @ObservedObject var browser: BrowserModel
+    @ObservedObject var bookmarks: BookmarkStore
+    let channel: LibIMobileChannel?
+
+    private var isExpanded: Bool { tree.expanded.contains(path) }
+    private var isCurrent: Bool { browser.path == path }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                Button {
+                    tree.toggle(path, channel: channel)
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14, height: 14)
+                }
+                .buttonStyle(.plain)
+                Label(label, systemImage: icon)
+                    .fontWeight(isCurrent ? .semibold : .regular)
+                    .foregroundStyle(isCurrent ? Color.accentColor : .primary)
+                    .contentShape(Rectangle())
+                    .onTapGesture { browser.navigate(to: path) }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("Open", systemImage: "folder") { browser.navigate(to: path) }
+                Button(
+                    bookmarks.isBookmarked(path) ? "Remove from Bookmarks" : "Add to Bookmarks",
+                    systemImage: bookmarks.isBookmarked(path) ? "bookmark.slash" : "bookmark"
+                ) {
+                    bookmarks.toggle(path)
+                }
+            }
+
+            if isExpanded {
+                if let children = tree.children(of: path) {
+                    FolderTreeNodes(
+                        folders: children,
+                        depth: 1,
+                        tree: tree,
+                        browser: browser,
+                        bookmarks: bookmarks,
+                        channel: channel
+                    )
+                } else {
+                    HStack {
+                        ProgressView().controlSize(.mini)
+                        Text(" ").font(.caption)
+                    }
+                    .padding(.leading, 18)
+                }
+            }
+        }
     }
 }
 
@@ -271,14 +334,14 @@ struct FolderTreeRow: View {
 
             if isExpanded {
                 if let children = tree.children(of: entry.path) {
-                        FolderTreeNodes(
-                            folders: children,
-                            depth: depth + 1,
-                            tree: tree,
-                            browser: browser,
-                            bookmarks: bookmarks,
-                            channel: channel
-                        )
+                    FolderTreeNodes(
+                        folders: children,
+                        depth: depth + 1,
+                        tree: tree,
+                        browser: browser,
+                        bookmarks: bookmarks,
+                        channel: channel
+                    )
                 } else {
                     HStack {
                         ProgressView().controlSize(.mini)
@@ -358,6 +421,13 @@ struct FileListView: View {
                                        description: Text("Nothing in \(browser.path)"))
             }
         }
+    }
+
+    private func subtitle(for entry: Entry) -> String {
+        if browser.isSearchActive {
+            return "in \(browser.relativeDirectory(of: entry))"
+        }
+        return ""
     }
 
     static func dateText(_ date: Date?) -> String {

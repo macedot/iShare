@@ -5,7 +5,6 @@ struct IShareApp: App {
     @StateObject private var store = DeviceStore()
     @StateObject private var browser = BrowserModel()
     @StateObject private var bookmarks = BookmarkStore()
-    @StateObject private var tree = FolderTreeModel()
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
@@ -13,7 +12,7 @@ struct IShareApp: App {
 
     var body: some Scene {
         WindowGroup("iShare") {
-            ContentView(store: store, browser: browser, bookmarks: bookmarks, tree: tree)
+            ContentView(store: store, browser: browser, bookmarks: bookmarks)
                 .frame(minWidth: 720, minHeight: 460)
         }
         .commands {
