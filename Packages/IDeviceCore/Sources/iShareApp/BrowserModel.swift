@@ -15,6 +15,9 @@ final class BrowserModel: ObservableObject {
     @Published var root: Root = .media
     /// Display name when browsing an app container.
     @Published var rootName: String?
+    /// Last visited path per app bundle — reopening an app lands where the
+    /// user left off instead of at the container root.
+    private var lastPathPerApp: [String: String] = [:]
     @Published var path = "/"
     @Published var query = ""
     /// Navigation history (root + path) and the current position in it.
@@ -67,8 +70,9 @@ final class BrowserModel: ObservableObject {
         // Superseded while the channel was opening — the newer call owns the UI.
         guard current == generation else { return }
         // Some apps only expose their Documents subtree (e.g. LANDrive) — land
-        // the user inside it automatically.
+        // the user inside it automatically, and remember it for next time.
         if root != .media, path == "/", let channel, channel.containerPath != "/" {
+            if case .app(let bundleID) = root { lastPathPerApp[bundleID] = channel.containerPath }
             path = channel.containerPath
             return // onChange(path) re-drives updateResults
         }
@@ -140,6 +144,7 @@ final class BrowserModel: ObservableObject {
     func navigate(to newPath: String, root newRoot: Root = .media) {
         guard newPath != path || newRoot != root else { return }
         if newRoot != root { entries = [] }
+        if case .app(let bundleID) = newRoot { lastPathPerApp[bundleID] = newPath }
         history = Array(history[0...historyIndex]) // drop forward entries on branch
         history.append(HistoryEntry(root: newRoot, path: newPath))
         historyIndex = history.count - 1
@@ -149,15 +154,16 @@ final class BrowserModel: ObservableObject {
         query = ""
     }
 
-    /// Opens an app's container as the active root.
+    /// Opens an app's container as the active root, restoring the last
+    /// visited path for that app if there is one.
     func openApp(_ app: InstalledApp) {
         root = .app(bundleID: app.bundleID)
         rootName = app.name
         entries = [] // spinner shows while the app channel opens
         history = Array(history[0...historyIndex])
-        history.append(HistoryEntry(root: root, path: "/"))
+        history.append(HistoryEntry(root: root, path: path))
         historyIndex = history.count - 1
-        path = "/"
+        path = lastPathPerApp[app.bundleID] ?? "/"
         query = ""
     }
 
