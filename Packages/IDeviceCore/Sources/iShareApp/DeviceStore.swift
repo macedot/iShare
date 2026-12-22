@@ -31,6 +31,10 @@ final class DeviceStore: ObservableObject {
     /// picks a different app).
     private var appChannel: LibIMobileChannel?
     private var appChannelBundle: String?
+    /// In-flight app channel opens, coalesced: clicking an app fires several
+    /// onChange-driven updates at once, and the device rejects parallel
+    /// house_arrest sessions for the same app.
+    private var appChannelInFlight: [String: Task<LibIMobileChannel?, Error>] = [:]
 
     private let monitor: DeviceMonitor = LibIMobileMonitor()
     private var monitorTask: Task<Void, Never>?
@@ -83,25 +87,37 @@ final class DeviceStore: ObservableObject {
     }
 
     /// The channel matching the requested root. App channels are opened on
-    /// demand and reused while the same app is browsed. Throws the typed
-    /// open error (e.g. `.appContainerRejected`) so the UI can explain it.
+    /// demand, coalesced while opening, and reused while the same app is
+    /// browsed. Throws the typed open error (e.g. `.appContainerRejected`) so
+    /// the UI can explain it.
     func channel(for root: Root) async throws -> LibIMobileChannel? {
         switch root {
         case .media:
             return channel
         case .app(let bundleID):
             if bundleID == appChannelBundle, let appChannel { return appChannel }
+            if let inFlight = appChannelInFlight[bundleID] {
+                return try await inFlight.value
+            }
             if let old = appChannel { try? await old.close() }
             appChannel = nil
             appChannelBundle = bundleID
             guard let udid = connectedUDID else { return nil }
-            let opened = try await LibIMobileChannel.connect(udid: udid, root: .app(bundleID: bundleID))
-            appChannel = opened
-            return opened
+            let task = Task { [weak self] () throws -> LibIMobileChannel? in
+                guard let self else { return nil }
+                let opened = try await LibIMobileChannel.connect(
+                    udid: udid, root: .app(bundleID: bundleID))
+                self.appChannel = opened
+                return opened
+            }
+            appChannelInFlight[bundleID] = task
+            defer { appChannelInFlight[bundleID] = nil }
+            return try await task.value
         }
     }
 
     private func dropChannels() async {
+        appChannelInFlight.removeAll()
         try? await appChannel?.close()
         appChannel = nil
         appChannelBundle = nil

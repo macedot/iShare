@@ -169,6 +169,29 @@ final class DeviceIntegrationTests: XCTestCase {
         XCTAssertTrue(apps.allSatisfy { !$0.bundleID.isEmpty && !$0.name.isEmpty })
     }
 
+    func testParallelAppContainerConnects() async throws {
+        // Diagnostic for the UI's multi-fire app open: does the device tolerate
+        // parallel house_arrest sessions for the same app? (DeviceStore
+        // coalesces, so the app never does this — this pins device behavior.)
+        let udid = try requireDevice()
+        let apps = try await AppCenter.userApps(device: IDevice(udid: udid))
+        guard let target = apps.first(where: { $0.bundleID == "fr.webrox.landrive" }) else {
+            throw XCTSkip("LAN drive not installed")
+        }
+        async let a: LibIMobileChannel? = LibIMobileChannel.connect(
+            udid: udid, root: .app(bundleID: target.bundleID))
+        async let b: LibIMobileChannel? = LibIMobileChannel.connect(
+            udid: udid, root: .app(bundleID: target.bundleID))
+        async let c: LibIMobileChannel? = LibIMobileChannel.connect(
+            udid: udid, root: .app(bundleID: target.bundleID))
+        let (ca, cb, cc) = try await (a, b, c)
+        for channel in [ca, cb, cc].compactMap({ $0 }) {
+            let entries = try await channel.list(channel.containerPath)
+            XCTAssertTrue(entries.contains { $0.name == "LANdrive" })
+            try? await channel.close()
+        }
+    }
+
     func testLANDriveContainerOpensViaDocumentsFallback() async throws {
         // Device-specific regression: LANDrive declares File Sharing but its
         // VendContainer lookup fails — the VendDocuments fallback must open its
