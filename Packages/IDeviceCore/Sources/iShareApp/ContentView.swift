@@ -297,17 +297,40 @@ struct FileListView: View {
 
     var body: some View {
         List(browser.entries) { entry in
-            HStack {
-                Image(systemName: entry.kind == .directory ? "folder.fill" : "doc")
-                    .foregroundStyle(entry.kind == .directory ? Color.accentColor : .secondary)
-                VStack(alignment: .leading) {
-                    Text(entry.name)
-                    Text(subtitle(for: entry))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            // Browse mode: single-line rows (v1 look). Search mode: two-line
+            // rows, because the containing folder is the extra information
+            // that matters there.
+            Group {
+                if browser.isSearchActive {
+                    HStack(spacing: 8) {
+                        Image(systemName: entry.kind == .directory ? "folder.fill" : "doc")
+                            .foregroundStyle(entry.kind == .directory ? Color.accentColor : .secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name)
+                            Text("in \(browser.relativeDirectory(of: entry))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: entry.kind == .directory ? "folder.fill" : "doc")
+                            .foregroundStyle(entry.kind == .directory ? Color.accentColor : .secondary)
+                        Text(entry.name)
+                        Spacer()
+                        if entry.kind == .file {
+                            Text(ByteCountFormatter.string(fromByteCount: entry.size ?? 0))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(Self.dateText(entry.modifiedAt))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                Spacer()
             }
+            .padding(.vertical, 1)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
                 browser.open(entry)
@@ -335,16 +358,6 @@ struct FileListView: View {
                                        description: Text("Nothing in \(browser.path)"))
             }
         }
-    }
-
-    private func subtitle(for entry: Entry) -> String {
-        if browser.isSearchActive {
-            return "in \(browser.relativeDirectory(of: entry))"
-        }
-        if entry.kind == .file {
-            return "\(ByteCountFormatter.string(fromByteCount: entry.size ?? 0)) · \(Self.dateText(entry.modifiedAt))"
-        }
-        return ""
     }
 
     static func dateText(_ date: Date?) -> String {
