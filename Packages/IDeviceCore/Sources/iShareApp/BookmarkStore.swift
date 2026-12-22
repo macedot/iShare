@@ -1,20 +1,21 @@
 import Foundation
 import SwiftUI
 
-/// User-saved folder paths, persisted between launches (Phase 4.0 dogfooding feedback).
+/// User-saved folder paths ("bookmarks"), persisted between launches.
+/// Shown in the sidebar Bookmarks section and the Bookmarks menu.
 @MainActor
-final class FavoritesStore: ObservableObject {
+final class BookmarkStore: ObservableObject {
     @Published var paths: [String] = [] {
         didSet { UserDefaults.standard.set(paths, forKey: Self.key) }
     }
 
-    private static let key = "ishare.favorites"
+    private static let key = "ishare.bookmarks"
 
     init() {
         paths = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
     }
 
-    func isFavorite(_ path: String) -> Bool { paths.contains(path) }
+    func isBookmarked(_ path: String) -> Bool { paths.contains(path) }
 
     func toggle(_ path: String) {
         if let index = paths.firstIndex(of: path) {
@@ -26,5 +27,9 @@ final class FavoritesStore: ObservableObject {
 
     func remove(_ path: String) {
         paths.removeAll { $0 == path }
+    }
+
+    func clearAll() {
+        paths.removeAll()
     }
 }
