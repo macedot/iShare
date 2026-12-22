@@ -462,6 +462,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:4x** — **LANDrive data FOUND and browsable ✅.** User-reported missing Music folder located at `Documents/LANdrive/Music/` inside the app container (artist library: Fleetwood Mac, Deep Purple, Daft Punk, Joe Satriani…; container also has `Downloads`, `The Stormlight Archive`, `TG-DVD`, `Music-Compilations`). Root cause of the earlier block: LANDrive's VendContainer lookup fails (`InstallationLookupFailed`) despite `UIFileSharingEnabled=true` — but **VendDocuments works and exposes exactly the Documents subtree** (device-verified: container root/Library/tmp denied, Documents readable). `LibIMobileChannel` now falls back VendContainer → VendDocuments per app, exposes `containerPath`, and the browser auto-lands in `/Documents` (loading spinner included). Regression test `testLANDriveContainerOpensViaDocumentsFallback` green on device. In-app path: **Apps → LAN drive → LANdrive → Music**; suggest bookmarking it with ⌘D.
 
+- **2026-12-22 20:5x** — **Fix: coalesced concurrent app-channel opens.** Clicking an app fires three onChange-driven updates; each raced its own house_arrest connect and overlapping sessions for the same app can be rejected by the device — surfacing the wrong "blocked" error (user could not see LAN drive's Documents). DeviceStore now coalesces in-flight opens (all callers await one connect). Diagnostic test pins device behavior for parallel connects (green). Relaunch + retry LAN drive pending user confirmation.
+
 ---
 
 ## 12. Risks & mitigations
