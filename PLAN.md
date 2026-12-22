@@ -466,6 +466,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:6x** — **Fix: visible "Documents" folder in fallback containers.** User review: the auto-redirect hid the very folder they were looking for. VendDocuments sessions deny listing the container root; the channel now returns a synthetic `Documents` root entry, so the navigation reads LAN drive → Documents → LANdrive → Music → #Games with every step a visible row. Removed the auto-redirect; per-app last-path memory kept for manual navigation. Integration test updated (root lists [Documents]; /Documents lists LANdrive) — green on device.
 
+- **2026-12-22 20:7x** — **User confirmed inside LAN drive container** (screenshot: title "LAN drive", one visible row "Documents", status "1 items") — per-root browsing, fallback and loading feedback all working live. UX hardening: folder rows now carry an explicit ▸ open chevron (double-click on macOS List rows proved unreliable); row double-click kept alongside. Nav-bar attachment bug (toolbar defined but never attached) fixed earlier this round — title + ◀ ▶ ▲ 🔖 now visible.
+
 ---
 
 ## 12. Risks & mitigations
