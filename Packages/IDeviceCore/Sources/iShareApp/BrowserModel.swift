@@ -7,6 +7,9 @@ import FileChannel
 final class BrowserModel: ObservableObject {
     @Published var path = "/"
     @Published var query = ""
+    /// Navigation history (paths) and the current position in it.
+    @Published private(set) var history: [String] = ["/"]
+    @Published private(set) var historyIndex = 0
     @Published var entries: [Entry] = []
     @Published var isLoading = false
     @Published var isSearching = false
@@ -93,9 +96,30 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    /// Navigate to a folder; clears any active search.
+    var canGoBack: Bool { historyIndex > 0 }
+    var canGoForward: Bool { historyIndex < history.count - 1 }
+
+    /// Navigate to a folder; records history and clears any active search.
     func navigate(to newPath: String) {
+        guard newPath != path else { return }
+        history = Array(history[0...historyIndex]) // drop forward entries on branch
+        history.append(newPath)
+        historyIndex = history.count - 1
         path = newPath
+        query = ""
+    }
+
+    func goBack() {
+        guard canGoBack else { return }
+        historyIndex -= 1
+        path = history[historyIndex]
+        query = ""
+    }
+
+    func goForward() {
+        guard canGoForward else { return }
+        historyIndex += 1
+        path = history[historyIndex]
         query = ""
     }
 
@@ -106,9 +130,9 @@ final class BrowserModel: ObservableObject {
 
     func goUp() {
         guard path != "/" else { return }
-        path = (path as NSString).deletingLastPathComponent
-        if path.isEmpty { path = "/" }
-        query = ""
+        var parent = (path as NSString).deletingLastPathComponent
+        if parent.isEmpty { parent = "/" }
+        navigate(to: parent)
     }
 
     /// Directory portion of a result, relative to the searched path — shown so

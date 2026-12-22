@@ -67,9 +67,29 @@ struct ContentView: View {
     private var toolbarItems: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button {
+                browser.goBack()
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .disabled(!browser.canGoBack)
+            .keyboardShortcut("[", modifiers: .command)
+            .help("Back (⌘[)")
+        }
+        ToolbarItem(placement: .navigation) {
+            Button {
+                browser.goForward()
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            .disabled(!browser.canGoForward)
+            .keyboardShortcut("]", modifiers: .command)
+            .help("Forward (⌘])")
+        }
+        ToolbarItem(placement: .navigation) {
+            Button {
                 browser.goUp()
             } label: {
-                Image(systemName: "chevron.backward")
+                Image(systemName: "chevron.up")
             }
             .disabled(browser.path == "/" || store.channel == nil)
             .help("Up one level")
