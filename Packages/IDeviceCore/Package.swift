@@ -10,7 +10,8 @@ let package = Package(
     name: "IDeviceCore",
     platforms: [.macOS(.v15)],
     products: [
-        .library(name: "IDeviceCore", targets: ["Usbmux", "DeviceMonitor", "Lockdown", "FileChannel"])
+        .library(name: "IDeviceCore", targets: ["Usbmux", "DeviceMonitor", "Lockdown", "FileChannel"]),
+        .executable(name: "iShareApp", targets: ["iShareApp"])
     ],
     targets: [
         .target(
@@ -26,6 +27,12 @@ let package = Package(
             name: "FileChannel",
             dependencies: ["Lockdown", "CStack"],
             swiftSettings: brewInclude
+        ),
+        .executableTarget(
+            name: "iShareApp",
+            dependencies: ["DeviceMonitor", "FileChannel", "Lockdown"],
+            swiftSettings: brewInclude,
+            linkerSettings: brewLibPath
         ),
         .testTarget(
             name: "IDeviceCoreTests",

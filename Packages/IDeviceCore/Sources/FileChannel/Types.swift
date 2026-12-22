@@ -6,7 +6,9 @@ public enum EntryKind: Sendable, Hashable {
 }
 
 /// One name in a channel listing.
-public struct Entry: Sendable, Hashable {
+public struct Entry: Sendable, Hashable, Identifiable {
+    /// Unique within a listing (full path).
+    public var id: String { path }
     /// Full path within the channel's root, e.g. `/DCIM/100APPLE/IMG_0001.HEIC`.
     public var path: String
     /// Last path component.
