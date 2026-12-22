@@ -452,6 +452,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:1x** — **Bookmarks ✅ (user-requested).** `BookmarkStore` (UserDefaults-persisted; renamed from Favorites to the user's term, per domain-modeling). Entry points: **Bookmarks menu** in the menu bar (Add Current Folder **⌘D**, saved-path list for one-click navigation, Clear All), toolbar bookmark button, sidebar "Bookmarks" section (right-click to remove), right-click "Add to Bookmarks" on any folder row and tree row. Glossary updated (Bookmark, Shortcut). Suite 35/35.
 
+- **2026-12-22 20:1x** — **Dogfooding fix: reverted the raw device-folder tree** (user: "you put the device folders below the device. wrong. revert."). Correct design per user: the sidebar shortcuts (Photos/Downloads/Recordings/Books) ARE the tree — each is expandable in place (chevron lazy-loads that folder's subfolders, children recursively expandable), staying under its device for multi-device. FolderTreeModel slimmed to expansion state; the rooted-tree/reveal machinery removed as dead code. Single-line browse rows also restored (v1 look) — search results keep the two-line location layout.
+
 ---
 
 ## 12. Risks & mitigations
