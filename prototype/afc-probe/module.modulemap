@@ -1,0 +1,11 @@
+module CVendorStack {
+    header "/opt/homebrew/include/libimobiledevice/libimobiledevice.h"
+    header "/opt/homebrew/include/libimobiledevice/lockdown.h"
+    header "/opt/homebrew/include/libimobiledevice/afc.h"
+    header "/opt/homebrew/include/usbmuxd.h"
+    link "imobiledevice-1.0"
+    link "usbmuxd-2.0"
+    link "plist-2.0"
+    link "imobiledevice-glue-1.0"
+    export *
+}
