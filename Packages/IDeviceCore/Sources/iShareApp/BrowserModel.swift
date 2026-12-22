@@ -69,13 +69,9 @@ final class BrowserModel: ObservableObject {
         }
         // Superseded while the channel was opening — the newer call owns the UI.
         guard current == generation else { return }
-        // Some apps only expose their Documents subtree (e.g. LANDrive) — land
-        // the user inside it automatically, and remember it for next time.
-        if root != .media, path == "/", let channel, channel.containerPath != "/" {
-            if case .app(let bundleID) = root { lastPathPerApp[bundleID] = channel.containerPath }
-            path = channel.containerPath
-            return // onChange(path) re-drives updateResults
-        }
+        // NOTE: VendDocuments-fallback containers list their Documents folder
+        // as a visible root entry (handled in the channel), so no auto-redirect
+        // here — the user navigates Documents -> LANdrive -> Music explicitly.
         guard !query.isEmpty else {
             await listCurrent(using: channel)
             return

@@ -205,9 +205,16 @@ final class DeviceIntegrationTests: XCTestCase {
         let channel = try await LibIMobileChannel.connect(
             udid: udid, root: .app(bundleID: landrive.bundleID))
         XCTAssertEqual(channel.containerPath, "/Documents")
-        let entries = try await channel.list(channel.containerPath)
-        XCTAssertTrue(entries.contains { $0.name == "LANdrive" },
-                      "expected the LANdrive folder, got \(entries.map(\.name))")
+
+        // The container root lists a single visible "Documents" folder (the
+        // VendDocuments session denies listing the container root itself).
+        let root = try await channel.list("/")
+        XCTAssertEqual(root.map(\.name), ["Documents"])
+
+        // And navigating into it reveals the LANdrive folder.
+        let documents = try await channel.list("/Documents")
+        XCTAssertTrue(documents.contains { $0.name == "LANdrive" },
+                      "expected the LANdrive folder, got \(documents.map(\.name))")
     }
 
     private func chunked(_ data: Data, size: Int) -> AsyncThrowingStream<Data, Error> {

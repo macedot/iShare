@@ -193,7 +193,13 @@ public final class LibIMobileChannel: FileChannel, @unchecked Sendable {
     // MARK: - FileChannel
 
     public func list(_ path: String) async throws -> [Entry] {
-        try await perform { afc in
+        // VendDocuments fallback sessions deny listing the container root but
+        // allow the Documents subtree. Expose "Documents" as the single root
+        // folder so users can navigate into it like any other folder.
+        if root != .media, containerPath != "/", path == "/" {
+            return [Entry(path: "/Documents", name: "Documents", kind: .directory)]
+        }
+        return try await perform { afc in
             var names: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>? = nil
             let error = afc_read_directory(afc, path, &names)
             guard error == AFC_E_SUCCESS else { throw AFCErrors.map(error, "list \(path)") }
