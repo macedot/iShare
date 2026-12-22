@@ -267,6 +267,18 @@ struct FileListView: View {
                             Text(Self.dateText(entry.modifiedAt))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                        } else {
+                            // Visible open control: double-click on macOS List rows
+                            // is unreliable, so every folder gets an explicit one.
+                            Button {
+                                browser.open(entry)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open folder")
                         }
                     }
                 }
