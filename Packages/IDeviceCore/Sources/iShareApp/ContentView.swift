@@ -15,6 +15,10 @@ struct ContentView: View {
             // never cover the last list row — Phase 4.0 dogfooding fix.
             VStack(spacing: 0) {
                 detailContent
+                    // Must always expand: with fixed-height children (ProgressView /
+                    // ContentUnavailableView during search) the VStack would hug
+                    // content and center, dragging the status bar mid-screen.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 statusBar
             }
