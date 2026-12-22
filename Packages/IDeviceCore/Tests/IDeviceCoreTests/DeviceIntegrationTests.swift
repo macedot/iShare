@@ -1,0 +1,162 @@
+import XCTest
+import Usbmux
+import Lockdown
+@testable import FileChannel
+
+/// Real-device tests. Gated behind `ISHARE_INTEGRATION=1`; skipped otherwise
+/// (see scripts/run-integration.sh). All writes happen in a scratch directory
+/// `/ishare_it_<uuid>` and are removed afterwards — user data is never touched.
+final class DeviceIntegrationTests: XCTestCase {
+    private static let enabled = ProcessInfo.processInfo.environment["ISHARE_INTEGRATION"] == "1"
+
+    private func requireDevice() throws -> String {
+        guard Self.enabled else { throw XCTSkip("set ISHARE_INTEGRATION=1 to run device tests") }
+        guard let udid = Usbmux.deviceList().first?.udid else {
+            throw XCTSkip("no device visible via usbmuxd")
+        }
+        return udid
+    }
+
+    private func makeChannel(_ udid: String) async throws -> LibIMobileChannel {
+        try await LibIMobileChannel.connect(udid: udid)
+    }
+
+    func testDeviceInfo() async throws {
+        let channel = try await makeChannel(try requireDevice())
+        let info = try await channel.deviceInfo()
+        XCTAssertFalse(info.model?.isEmpty ?? true)
+        XCTAssertNotNil(info.totalBytes)
+        XCTAssertNotNil(info.freeBytes)
+        XCTAssertEqual(info.blockSize, 4096)
+    }
+
+    func testListRootMatchesMediaLayout() async throws {
+        let channel = try await makeChannel(try requireDevice())
+        let entries = try await channel.list("/")
+        let names = Set(entries.map(\.name))
+        XCTAssertTrue(names.contains("DCIM"), "root entries: \(names)")
+        XCTAssertTrue(entries.allSatisfy { !$0.name.hasPrefix(".") }, "dotfiles must be filtered")
+    }
+
+    func testListMissingThrowsNotFound() async throws {
+        let channel = try await makeChannel(try requireDevice())
+        do {
+            _ = try await channel.list("/ishare_definitely_not_here")
+            XCTFail("expected notFound")
+        } catch let error as DeviceFileError {
+            XCTAssertEqual(error, .notFound)
+        }
+    }
+
+    func testInfoOnDirectory() async throws {
+        let channel = try await makeChannel(try requireDevice())
+        let info = try await channel.info("/DCIM")
+        XCTAssertEqual(info.kind, .directory)
+    }
+
+    func testMkdirCreatesIntermediateDirectories() async throws {
+        // Device-verified: AFC MakeDir is mkdir -p.
+        let channel = try await makeChannel(try requireDevice())
+        let scratch = "/ishare_it_mkdir_\(UUID().uuidString.prefix(8))"
+        defer { Task { try? await channel.remove(String(scratch)) } }
+        try await channel.makeDirectory("\(scratch)/deep/nested")
+        let nested = try await channel.list("\(scratch)/deep")
+        XCTAssertEqual(nested.map(\.name), ["nested"])
+        // remove() is single-level by design; deepest-first teardown here
+        // (recursive deletion is the TransferEngine's job, Phase 3).
+        try await channel.remove("\(scratch)/deep/nested")
+        try await channel.remove("\(scratch)/deep")
+        try await channel.remove(String(scratch))
+    }
+
+    func testFullRoundTripInScratchDirectory() async throws {
+        let channel = try await makeChannel(try requireDevice())
+        let scratch = "/ishare_it_\(UUID().uuidString.prefix(8))"
+
+        defer {
+            Task { try? await channel.remove("\(scratch)/inner/hello2.txt") }
+            Task { try? await channel.remove("\(scratch)/hello.txt") }
+            Task { try? await channel.remove("\(scratch)/inner") }
+            Task { try? await channel.remove(String(scratch)) }
+        }
+
+        try await channel.makeDirectory(scratch)
+        try await channel.makeDirectory("\(scratch)/inner")
+        try await channel.makeDirectory("\(scratch)/inner/deep")
+
+        let payload = Data("integration round trip \(Date())".utf8)
+        try await channel.write("\(scratch)/hello.txt", contents: chunked(payload, size: 5))
+        try await channel.rename("\(scratch)/hello.txt", to: "\(scratch)/inner/hello2.txt")
+
+        let back = try await readAll(await channel.read("\(scratch)/inner/hello2.txt", chunkSize: 4))
+        XCTAssertEqual(back, payload)
+
+        let inner = try await channel.list("\(scratch)/inner")
+        XCTAssertEqual(inner.map(\.name).sorted(), ["deep", "hello2.txt"])
+
+        let info = try await channel.info("\(scratch)/inner/hello2.txt")
+        XCTAssertEqual(info.size, Int64(payload.count))
+
+        // Rename onto a missing target's parent must fail without side effects.
+        do {
+            try await channel.rename("\(scratch)/inner/hello2.txt", to: "\(scratch)/no/such/dir")
+            XCTFail("expected notFound")
+        } catch let error as DeviceFileError {
+            XCTAssertEqual(error, .notFound)
+        }
+
+        try await channel.remove("\(scratch)/inner/deep")
+        try await channel.remove("\(scratch)/inner/hello2.txt")
+        try await channel.remove("\(scratch)/inner")
+        // NOTE: scratch/hello.txt no longer exists — it was renamed to
+        // inner/hello2.txt above; removing it again throws notFound (verified).
+        try await channel.remove(scratch)
+
+        do {
+            _ = try await channel.list(scratch)
+            XCTFail("scratch must be gone")
+        } catch let error as DeviceFileError {
+            XCTAssertEqual(error, .notFound)
+        }
+    }
+
+    func testUnplugRecoveryIsTypedNotCrash() async throws {
+        // No unplugging here — just asserts typed errors are what surfaces for
+        // ordinary device-side failures (missing paths) rather than raw C codes.
+        let channel = try await makeChannel(try requireDevice())
+        do {
+            _ = try await channel.info("/ishare_it_nothing")
+            XCTFail("expected notFound")
+        } catch let error as DeviceFileError {
+            XCTAssertEqual(error, .notFound)
+        }
+    }
+
+    func testVendContainerRejectsUnknownBundle() async throws {
+        let udid = try requireDevice()
+        do {
+            _ = try await LibIMobileChannel.connect(udid: udid, root: .app(bundleID: "ishare.integration.not.installed"))
+            XCTFail("expected appContainerRejected")
+        } catch let error as DeviceFileError {
+            XCTAssertEqual(error, .appContainerRejected("ApplicationLookupFailed"))
+        }
+    }
+
+    private func chunked(_ data: Data, size: Int) -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { continuation in
+            var offset = 0
+            while offset < data.count {
+                let end = min(offset + size, data.count)
+                continuation.yield(Data(data[offset..<end]))
+                offset = end
+            }
+            continuation.finish()
+        }
+    }
+
+    private func readAll(_ stream: AsyncThrowingStream<Data, Error>) async throws -> Data {
+        var out = Data()
+        for try await chunk in stream { out.append(chunk) }
+        return out
+    }
+}
