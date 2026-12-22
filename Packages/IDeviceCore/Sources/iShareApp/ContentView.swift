@@ -5,11 +5,12 @@ struct ContentView: View {
     @StateObject private var store = DeviceStore()
     @StateObject private var browser = BrowserModel()
     @StateObject private var favorites = FavoritesStore()
+    @StateObject private var tree = FolderTreeModel()
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(store: store, browser: browser, favorites: favorites)
-                .navigationSplitViewColumnWidth(min: 190, ideal: 230)
+            SidebarView(store: store, browser: browser, favorites: favorites, tree: tree)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
             // Status bar is a layout child (not a safeAreaInset overlay) so it can
             // never cover the last list row — Phase 4.0 dogfooding fix.
@@ -28,13 +29,20 @@ struct ContentView: View {
             store.start()
             Task { await browser.updateResults(using: store.channel) }
         }
-        .onChange(of: store.state) { _, _ in
-            Task { await browser.updateResults(using: store.channel) }
+        .onChange(of: store.state) { _, newState in
+            Task {
+                await browser.updateResults(using: store.channel)
+                await tree.reloadRoot(using: store.channel)
+                await tree.reveal(browser.path, using: store.channel)
+            }
+        }
+        .onChange(of: browser.path) { _, newPath in
+            Task {
+                await browser.updateResults(using: store.channel)
+                await tree.reveal(newPath, using: store.channel)
+            }
         }
         .onChange(of: browser.query) { _, _ in
-            Task { await browser.updateResults(using: store.channel) }
-        }
-        .onChange(of: browser.path) { _, _ in
             Task { await browser.updateResults(using: store.channel) }
         }
     }
@@ -50,7 +58,7 @@ struct ContentView: View {
         } else if browser.isSearchActive && browser.searchFinished && browser.entries.isEmpty {
             ContentUnavailableView.search(text: browser.query)
         } else {
-            FileListView(browser: browser, channel: store.channel, favorites: favorites)
+            FileListView(browser: browser, favorites: favorites)
         }
     }
 
@@ -130,28 +138,48 @@ struct SidebarView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var browser: BrowserModel
     @ObservedObject var favorites: FavoritesStore
+    @ObservedObject var tree: FolderTreeModel
 
-    private let pinnedRoots: [(label: String, path: String, icon: String)] = [
-        ("All Files", "/", "folder"),
-        ("Photos", "/DCIM", "photo.on.rectangle"),
-        ("Downloads", "/Downloads", "arrow.down.circle"),
-        ("Recordings", "/Recordings", "waveform"),
-        ("Books", "/Books", "book"),
-    ]
+    /// Friendly aliases for common device folders. They navigate; the tree
+    /// below carries the expandable structure.
+    private func shortcutRow(_ label: String, path: String, icon: String) -> some View {
+        Label(label, systemImage: icon)
+            .contentShape(Rectangle())
+            .onTapGesture { browser.navigate(to: path) }
+    }
 
     var body: some View {
-        List(selection: Binding(
-            get: { browser.path },
-            set: { browser.navigate(to: $0) })) {
-            Section("Device") {
+        List {
+            // Everything for a device lives under its own name — shortcuts and
+            // structure together — because there can be more than one device.
+            // (Phase 4.0 dogfooding feedback #5.)
+            Section(store.devices.isEmpty ? "Device" : (store.deviceName ?? store.devices[0])) {
                 if store.devices.isEmpty {
-                    Text("No device").foregroundStyle(.secondary)
+                    Text("No device connected — plug in your iPhone").foregroundStyle(.secondary)
                 } else {
-                    Label(store.deviceName ?? store.devices[0], systemImage: "iphone")
+                    shortcutRow("Photos", path: "/DCIM", icon: "photo.on.rectangle")
+                    shortcutRow("Downloads", path: "/Downloads", icon: "arrow.down.circle")
+                    shortcutRow("Recordings", path: "/Recordings", icon: "waveform")
+                    shortcutRow("Books", path: "/Books", icon: "book")
+
+                    Divider()
+
+                    // The full folder structure, rooted at "/", lazy-loaded,
+                    // ancestors of the current path kept expanded.
+                    if store.channel != nil {
+                        if tree.rootFolders.isEmpty {
+                            HStack { ProgressView().controlSize(.mini); Text(" ").font(.caption) }
+                        } else {
+                            FolderTreeNodes(
+                                folders: tree.rootFolders,
+                                depth: 0,
+                                tree: tree,
+                                browser: browser,
+                                channel: store.channel
+                            )
+                        }
+                    }
                 }
-                // Live folder tree: subfolders of the current path, right under
-                // the device entry (Phase 4.0 dogfooding feedback).
-                FolderTreeSection(browser: browser, channel: store.channel)
             }
             Section("Favorites") {
                 if favorites.paths.isEmpty {
@@ -160,9 +188,10 @@ struct SidebarView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(favorites.paths, id: \.self) { path in
-                        Label((path as NSString).lastPathComponent == "/" ? "Device root" : (path as NSString).lastPathComponent,
+                        Label(path == "/" ? "Device root" : (path as NSString).lastPathComponent,
                               systemImage: "star.fill")
-                            .tag(path)
+                            .contentShape(Rectangle())
+                            .onTapGesture { browser.navigate(to: path) }
                             .contextMenu {
                                 Button("Remove from Favorites", role: .destructive) {
                                     favorites.remove(path)
@@ -171,75 +200,91 @@ struct SidebarView: View {
                     }
                 }
             }
-            Section("Folders") {
-                ForEach(pinnedRoots, id: \.path) { root in
-                    Label(root.label, systemImage: root.icon)
-                        .tag(root.path)
-                }
-            }
         }
         .listStyle(.sidebar)
     }
 }
 
-/// Subfolders of the current path, rendered under the Device entry.
-/// Re-roots automatically when the path changes.
-struct FolderTreeSection: View {
+/// Recursively rendered tree rows. Flat rendering: a row renders its children
+/// below itself whenever its path is in `tree.expanded`.
+struct FolderTreeNodes: View {
+    let folders: [Entry]
+    let depth: Int
+    @ObservedObject var tree: FolderTreeModel
     @ObservedObject var browser: BrowserModel
     let channel: LibIMobileChannel?
 
-    @State private var subfolders: [Entry] = []
+    var body: some View {
+        ForEach(folders) { folder in
+            FolderTreeRow(entry: folder, depth: depth, tree: tree, browser: browser, channel: channel)
+        }
+    }
+}
+
+struct FolderTreeRow: View {
+    let entry: Entry
+    let depth: Int
+    @ObservedObject var tree: FolderTreeModel
+    @ObservedObject var browser: BrowserModel
+    let channel: LibIMobileChannel?
+
+    private var isExpanded: Bool { tree.expanded.contains(entry.path) }
+    private var isCurrent: Bool { entry.path == browser.path }
 
     var body: some View {
-        Group {
-            if subfolders.isEmpty {
-                Text(browser.isLoading ? " " : "No subfolders here")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            } else {
-                ForEach(subfolders) { folder in
-                    treeRow(folder)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                Button {
+                    tree.toggle(entry.path, channel: channel)
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14, height: 14)
+                }
+                .buttonStyle(.plain)
+                Image(systemName: "folder.fill")
+                    .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary.opacity(0.7))
+                    .font(.callout)
+                Text(entry.name)
+                    .font(.callout)
+                    .fontWeight(isCurrent ? .semibold : .regular)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, CGFloat(depth) * 14)
+            .contentShape(Rectangle())
+            .onTapGesture { browser.navigate(to: entry.path) }
+            .contextMenu {
+                Button("Open", systemImage: "folder") { browser.navigate(to: entry.path) }
+                Button("Expand", systemImage: "chevron.down") {
+                    tree.toggle(entry.path, channel: channel)
+                }
+            }
+
+            if isExpanded {
+                if let children = tree.children(of: entry.path) {
+                    FolderTreeNodes(
+                        folders: children,
+                        depth: depth + 1,
+                        tree: tree,
+                        browser: browser,
+                        channel: channel
+                    )
+                } else {
+                    HStack {
+                        ProgressView().controlSize(.mini)
+                        Text(" ").font(.caption)
+                    }
+                    .padding(.leading, CGFloat(depth + 1) * 14 + 18)
                 }
             }
         }
-        .task(id: "\(browser.path)|\(channel != nil)") {
-            await loadSubfolders()
-        }
-    }
-
-    private func treeRow(_ folder: Entry) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "folder.fill")
-                .foregroundStyle(
-                    folder.path == browser.path ? Color.accentColor : Color.secondary.opacity(0.7))
-                .font(.callout)
-            Text(folder.name)
-                .font(.callout)
-                .fontWeight(folder.path == browser.path ? .semibold : .regular)
-                .lineLimit(1)
-        }
-        .padding(.leading, 14)
-        .contentShape(Rectangle())
-        .onTapGesture { browser.navigate(to: folder.path) }
-        .contextMenu {
-            Button("Open", systemImage: "folder") { browser.navigate(to: folder.path) }
-        }
-    }
-
-    private func loadSubfolders() async {
-        guard let channel else {
-            subfolders = []
-            return
-        }
-        let folders = ((try? await channel.list(browser.path)) ?? [])
-            .filter { $0.kind == .directory }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        subfolders = folders
     }
 }
+
 struct FileListView: View {
     @ObservedObject var browser: BrowserModel
-    let channel: LibIMobileChannel?
     @ObservedObject var favorites: FavoritesStore
 
     var body: some View {
@@ -296,4 +341,3 @@ struct FileListView: View {
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 }
-
