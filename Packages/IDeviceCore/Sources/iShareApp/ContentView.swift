@@ -22,6 +22,8 @@ struct ContentView: View {
                 Divider()
                 statusBar
             }
+            .navigationTitle(title)
+            .toolbar { toolbarItems }
             .searchable(
                 text: $browser.query,
                 placement: .toolbar,
