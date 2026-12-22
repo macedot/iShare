@@ -53,7 +53,9 @@ struct ContentView: View {
                                    systemImage: "exclamationmark.triangle",
                                    description: Text(errorText))
         } else if browser.isLoading && browser.entries.isEmpty {
-            ProgressView(browser.isSearchActive ? "Searching…" : "Reading device…")
+            ProgressView(browser.isSearchActive
+                         ? "Searching…"
+                         : (browser.root == .media ? "Reading device…" : "Opening app…"))
         } else if browser.isSearchActive && browser.searchFinished && browser.entries.isEmpty {
             ContentUnavailableView.search(text: browser.query)
         } else {

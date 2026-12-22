@@ -47,7 +47,12 @@ final class BrowserModel: ObservableObject {
         generation += 1
         let current = generation
         searchTask?.cancel()
+        // Loading flag BEFORE the channel opens: opening an app container takes
+        // a moment and must show feedback immediately.
+        isLoading = true
         let channel = await store.channel(for: root)
+        // Superseded while the channel was opening — the newer call owns the UI.
+        guard current == generation else { return }
         guard !query.isEmpty else {
             await listCurrent(using: channel)
             return
@@ -111,8 +116,11 @@ final class BrowserModel: ObservableObject {
     var canGoForward: Bool { historyIndex < history.count - 1 }
 
     /// Navigate to a folder; records history and clears any active search.
+    /// Crossing a root clears the listing so the loading spinner shows while
+    /// the new channel opens (house_arrest takes a moment).
     func navigate(to newPath: String, root newRoot: Root = .media) {
         guard newPath != path || newRoot != root else { return }
+        if newRoot != root { entries = [] }
         history = Array(history[0...historyIndex]) // drop forward entries on branch
         history.append(HistoryEntry(root: newRoot, path: newPath))
         historyIndex = history.count - 1
@@ -126,6 +134,7 @@ final class BrowserModel: ObservableObject {
     func openApp(_ app: InstalledApp) {
         root = .app(bundleID: app.bundleID)
         rootName = app.name
+        entries = [] // spinner shows while the app channel opens
         history = Array(history[0...historyIndex])
         history.append(HistoryEntry(root: root, path: "/"))
         historyIndex = history.count - 1
@@ -137,6 +146,7 @@ final class BrowserModel: ObservableObject {
         guard canGoBack else { return }
         historyIndex -= 1
         let entry = history[historyIndex]
+        if entry.root != root { entries = [] }
         root = entry.root
         path = entry.path
         query = ""
@@ -146,6 +156,7 @@ final class BrowserModel: ObservableObject {
         guard canGoForward else { return }
         historyIndex += 1
         let entry = history[historyIndex]
+        if entry.root != root { entries = [] }
         root = entry.root
         path = entry.path
         query = ""
