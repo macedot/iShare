@@ -34,6 +34,11 @@ let package = Package(
             swiftSettings: brewInclude,
             linkerSettings: brewLibPath
         ),
+        .executableTarget(
+            name: "iShareMCPBridge",
+            swiftSettings: brewInclude,
+            linkerSettings: brewLibPath
+        ),
         .testTarget(
             name: "IDeviceCoreTests",
             dependencies: ["DeviceMonitor", "FileChannel", "Lockdown"],

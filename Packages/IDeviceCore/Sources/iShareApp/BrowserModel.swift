@@ -188,11 +188,11 @@ final class BrowserModel: ObservableObject {
         navigate(to: entry.path)
     }
 
-    func goUp() {
+    func goUp(root newRoot: Root = .media) {
         guard path != "/" else { return }
         var parent = (path as NSString).deletingLastPathComponent
         if parent.isEmpty { parent = "/" }
-        navigate(to: parent)
+        navigate(to: parent, root: newRoot)
     }
 
     /// Directory portion of a result, relative to the searched path — shown so

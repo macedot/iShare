@@ -2,9 +2,7 @@ import SwiftUI
 
 @main
 struct IShareApp: App {
-    @StateObject private var store = DeviceStore()
-    @StateObject private var browser = BrowserModel()
-    @StateObject private var bookmarks = BookmarkStore()
+    @StateObject private var controllers = AppControllers()
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
@@ -12,31 +10,32 @@ struct IShareApp: App {
 
     var body: some Scene {
         WindowGroup("iShare") {
-            ContentView(store: store, browser: browser, bookmarks: bookmarks)
+            ContentView(controllers: controllers)
                 .frame(minWidth: 720, minHeight: 460)
+                .onAppear { controllers.start() }
         }
         .commands {
             CommandMenu("Bookmarks") {
                 Button("Add Current Folder to Bookmarks") {
-                    bookmarks.toggle(browser.path)
+                    controllers.bookmarks.toggle(controllers.browser.path)
                 }
                 .keyboardShortcut("d", modifiers: .command)
-                .disabled(browser.isSearchActive || store.channel == nil)
+                .disabled(controllers.browser.isSearchActive || controllers.store.channel == nil)
 
                 Divider()
 
-                if bookmarks.paths.isEmpty {
+                if controllers.bookmarks.paths.isEmpty {
                     Button("No Bookmarks Yet") {}
                         .disabled(true)
                 } else {
-                    ForEach(bookmarks.paths, id: \.self) { path in
+                    ForEach(controllers.bookmarks.paths, id: \.self) { path in
                         Button(path == "/" ? "Device Root" : (path as NSString).lastPathComponent) {
-                            browser.navigate(to: path)
+                            controllers.browser.navigate(to: path)
                         }
                     }
                     Divider()
                     Button("Clear All Bookmarks", role: .destructive) {
-                        bookmarks.clearAll()
+                        controllers.bookmarks.clearAll()
                     }
                 }
             }

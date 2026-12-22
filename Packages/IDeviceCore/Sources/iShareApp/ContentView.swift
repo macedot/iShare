@@ -2,9 +2,11 @@ import SwiftUI
 import FileChannel
 
 struct ContentView: View {
-    @ObservedObject var store: DeviceStore
-    @ObservedObject var browser: BrowserModel
-    @ObservedObject var bookmarks: BookmarkStore
+    @ObservedObject var controllers: AppControllers
+
+    private var store: DeviceStore { controllers.store }
+    private var browser: BrowserModel { controllers.browser }
+    private var bookmarks: BookmarkStore { controllers.bookmarks }
 
     var body: some View {
         NavigationSplitView {
@@ -25,13 +27,15 @@ struct ContentView: View {
             .navigationTitle(title)
             .toolbar { toolbarItems }
             .searchable(
-                text: $browser.query,
+                text: Binding(
+                    get: { controllers.browser.query },
+                    set: { controllers.browser.query = $0 }),
                 placement: .toolbar,
                 prompt: Text("Search in current folder")
             )
         }
         .onAppear {
-            store.start()
+            controllers.start()
             Task { await browser.updateResults(using: store) }
         }
         .onChange(of: store.state) { _, _ in
@@ -95,7 +99,7 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .navigation) {
             Button {
-                browser.goUp()
+                browser.goUp(root: browser.root)
             } label: {
                 Image(systemName: "chevron.up")
             }
@@ -128,7 +132,9 @@ struct ContentView: View {
             Text(countText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Picker("Sort", selection: $browser.sortKey) {
+            Picker("Sort", selection: Binding(
+                get: { browser.sortKey },
+                set: { browser.sortKey = $0 })) {
                 ForEach(BrowserModel.SortKey.allCases, id: \.self) { key in
                     Text(key.rawValue).tag(key)
                 }
