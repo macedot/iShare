@@ -454,6 +454,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:1x** — **Dogfooding fix: reverted the raw device-folder tree** (user: "you put the device folders below the device. wrong. revert."). Correct design per user: the sidebar shortcuts (Photos/Downloads/Recordings/Books) ARE the tree — each is expandable in place (chevron lazy-loads that folder's subfolders, children recursively expandable), staying under its device for multi-device. FolderTreeModel slimmed to expansion state; the rooted-tree/reveal machinery removed as dead code. Single-line browse rows also restored (v1 look) — search results keep the two-line location layout.
 
+- **2026-12-22 20:2x** — **Sidebar final form per user: "tree structures on the left: NO. only shortcuts."** Removed the expandable shortcut tree and FolderTreeModel entirely. Device section = plain shortcut rows (Photos/Downloads/Recordings/Books + All Files), Bookmarks section unchanged. Remote `github.com/macedot/ishare` added and pushed.
+
 ---
 
 ## 12. Risks & mitigations
