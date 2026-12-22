@@ -458,6 +458,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:2x** — **Remote added & pushed: `github.com/macedot/ishare`.** Gotcha: the GitHub repo was created with **SHA-256 object format**, our local repo was SHA-1 → push rejected with `mismatched algorithms`. Fixed by migrating local history via `git fast-export --all | git fast-import` into a fresh `git init --object-format=sha256` repo (preserves all commits/messages/authors/dates + the spike branch), rebasing onto the remote's initial commit (`-X ours` for the `.gitignore` add/add conflict, then appended `.DS_Store` to the GitHub Swift template). Local repo is now SHA-256 and tracks `origin/main`; `spike/afc-probe` pushed too. ⚠ Note: any other local clones of this project must be re-cloned (hash formats differ).
 
+- **2026-12-22 20:3x** — **Phase 5 (Apps section) pulled forward ✅** — installation_proxy browse (full metadata — a restricted ReturnAttributes request omits the flag), filtered to `UIFileSharingEnabled` apps (25 on the test device), per-root browsing (BrowserModel carries Root; history entries carry root+path; DeviceStore caches one app-container channel). LANDrive paradox noted: its metadata declares File Sharing, but house_arrest lookup fails (`InstallationLookupFailed`) — likely offloaded/edge case; clicking it surfaces the typed "iOS blocks this app's folders" message. Suite 36/36 with device. All Files merged into the shortcuts group per user note.
+
 ---
 
 ## 12. Risks & mitigations
