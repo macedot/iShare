@@ -450,6 +450,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:0x** — **Dogfooding round 2 ✅** (screenshot-verified): sidebar restructured per user — section header IS the device name; shortcut aliases (Photos/Downloads/Recordings/Books) merged under it; expandable structure rooted at `/` below (FolderTreeModel: lazy children, ancestors of current path auto-expanded, current folder highlighted); global "Folders" section removed (multi-device-ready layout — actual multi-device channels still Phase 3+); status bar confirmed inside the detail layout. Search field retained in toolbar. Suite 35/35.
 
+- **2026-12-22 20:1x** — **Bookmarks ✅ (user-requested).** `BookmarkStore` (UserDefaults-persisted; renamed from Favorites to the user's term, per domain-modeling). Entry points: **Bookmarks menu** in the menu bar (Add Current Folder **⌘D**, saved-path list for one-click navigation, Clear All), toolbar bookmark button, sidebar "Bookmarks" section (right-click to remove), right-click "Add to Bookmarks" on any folder row and tree row. Glossary updated (Bookmark, Shortcut). Suite 35/35.
+
 ---
 
 ## 12. Risks & mitigations
