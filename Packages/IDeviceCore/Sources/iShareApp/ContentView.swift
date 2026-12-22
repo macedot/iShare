@@ -4,25 +4,31 @@ import FileChannel
 struct ContentView: View {
     @StateObject private var store = DeviceStore()
     @StateObject private var browser = BrowserModel()
+    @StateObject private var favorites = FavoritesStore()
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(store: store, browser: browser)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+            SidebarView(store: store, browser: browser, favorites: favorites)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 230)
         } detail: {
-            detail
-                .searchable(
-                    text: $browser.query,
-                    placement: .toolbar,
-                    prompt: Text("Search in current folder")
-                )
+            // Status bar is a layout child (not a safeAreaInset overlay) so it can
+            // never cover the last list row — Phase 4.0 dogfooding fix.
+            VStack(spacing: 0) {
+                detailContent
+                Divider()
+                statusBar
+            }
+            .searchable(
+                text: $browser.query,
+                placement: .toolbar,
+                prompt: Text("Search in current folder")
+            )
         }
-        .safeAreaInset(edge: .bottom) { statusBar }
         .onAppear {
             store.start()
             Task { await browser.updateResults(using: store.channel) }
         }
-        .onChange(of: store.state) { _, newState in
+        .onChange(of: store.state) { _, _ in
             Task { await browser.updateResults(using: store.channel) }
         }
         .onChange(of: browser.query) { _, _ in
@@ -34,22 +40,18 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private var detail: some View {
-        VStack(spacing: 0) {
-            if let errorText = browser.errorText {
-                ContentUnavailableView("Can't open this folder",
-                                       systemImage: "exclamationmark.triangle",
-                                       description: Text(errorText))
-            } else if browser.isLoading && browser.entries.isEmpty {
-                ProgressView(browser.isSearchActive ? "Searching…" : "Reading device…")
-            } else if browser.isSearchActive && browser.searchFinished && browser.entries.isEmpty {
-                ContentUnavailableView.search(text: browser.query)
-            } else {
-                FileListView(browser: browser, channel: store.channel)
-            }
+    private var detailContent: some View {
+        if let errorText = browser.errorText {
+            ContentUnavailableView("Can't open this folder",
+                                   systemImage: "exclamationmark.triangle",
+                                   description: Text(errorText))
+        } else if browser.isLoading && browser.entries.isEmpty {
+            ProgressView(browser.isSearchActive ? "Searching…" : "Reading device…")
+        } else if browser.isSearchActive && browser.searchFinished && browser.entries.isEmpty {
+            ContentUnavailableView.search(text: browser.query)
+        } else {
+            FileListView(browser: browser, channel: store.channel, favorites: favorites)
         }
-        .navigationTitle(title)
-        .toolbar { backButton }
     }
 
     private var title: String {
@@ -58,7 +60,7 @@ struct ContentView: View {
     }
 
     @ToolbarContentBuilder
-    private var backButton: some ToolbarContent {
+    private var toolbarItems: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button {
                 browser.goUp()
@@ -67,6 +69,17 @@ struct ContentView: View {
             }
             .disabled(browser.path == "/" || store.channel == nil)
             .help("Up one level")
+        }
+        ToolbarItem(placement: .navigation) {
+            Button {
+                favorites.toggle(browser.path)
+            } label: {
+                Image(systemName: favorites.isFavorite(browser.path) ? "star.fill" : "star")
+            }
+            .disabled(store.channel == nil || browser.isSearchActive)
+            .help(favorites.isFavorite(browser.path)
+                  ? "Remove current folder from Favorites"
+                  : "Add current folder to Favorites")
         }
     }
 
@@ -90,10 +103,10 @@ struct ContentView: View {
             }
             .pickerStyle(.menu)
             .controlSize(.small)
+            .disabled(browser.isSearchActive)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(.bar)
     }
 
     private var countText: String {
@@ -116,6 +129,7 @@ struct ContentView: View {
 struct SidebarView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var browser: BrowserModel
+    @ObservedObject var favorites: FavoritesStore
 
     private let pinnedRoots: [(label: String, path: String, icon: String)] = [
         ("All Files", "/", "folder"),
@@ -135,6 +149,27 @@ struct SidebarView: View {
                 } else {
                     Label(store.deviceName ?? store.devices[0], systemImage: "iphone")
                 }
+                // Live folder tree: subfolders of the current path, right under
+                // the device entry (Phase 4.0 dogfooding feedback).
+                FolderTreeSection(browser: browser, channel: store.channel)
+            }
+            Section("Favorites") {
+                if favorites.paths.isEmpty {
+                    Text("Star a folder to pin it here")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(favorites.paths, id: \.self) { path in
+                        Label((path as NSString).lastPathComponent == "/" ? "Device root" : (path as NSString).lastPathComponent,
+                              systemImage: "star.fill")
+                            .tag(path)
+                            .contextMenu {
+                                Button("Remove from Favorites", role: .destructive) {
+                                    favorites.remove(path)
+                                }
+                            }
+                    }
+                }
             }
             Section("Folders") {
                 ForEach(pinnedRoots, id: \.path) { root in
@@ -147,9 +182,65 @@ struct SidebarView: View {
     }
 }
 
+/// Subfolders of the current path, rendered under the Device entry.
+/// Re-roots automatically when the path changes.
+struct FolderTreeSection: View {
+    @ObservedObject var browser: BrowserModel
+    let channel: LibIMobileChannel?
+
+    @State private var subfolders: [Entry] = []
+
+    var body: some View {
+        Group {
+            if subfolders.isEmpty {
+                Text(browser.isLoading ? " " : "No subfolders here")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            } else {
+                ForEach(subfolders) { folder in
+                    treeRow(folder)
+                }
+            }
+        }
+        .task(id: "\(browser.path)|\(channel != nil)") {
+            await loadSubfolders()
+        }
+    }
+
+    private func treeRow(_ folder: Entry) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder.fill")
+                .foregroundStyle(
+                    folder.path == browser.path ? Color.accentColor : Color.secondary.opacity(0.7))
+                .font(.callout)
+            Text(folder.name)
+                .font(.callout)
+                .fontWeight(folder.path == browser.path ? .semibold : .regular)
+                .lineLimit(1)
+        }
+        .padding(.leading, 14)
+        .contentShape(Rectangle())
+        .onTapGesture { browser.navigate(to: folder.path) }
+        .contextMenu {
+            Button("Open", systemImage: "folder") { browser.navigate(to: folder.path) }
+        }
+    }
+
+    private func loadSubfolders() async {
+        guard let channel else {
+            subfolders = []
+            return
+        }
+        let folders = ((try? await channel.list(browser.path)) ?? [])
+            .filter { $0.kind == .directory }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        subfolders = folders
+    }
+}
 struct FileListView: View {
     @ObservedObject var browser: BrowserModel
     let channel: LibIMobileChannel?
+    @ObservedObject var favorites: FavoritesStore
 
     var body: some View {
         List(browser.entries) { entry in
@@ -167,6 +258,17 @@ struct FileListView: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
                 browser.open(entry)
+            }
+            .contextMenu {
+                if entry.kind == .directory {
+                    Button(
+                        favorites.isFavorite(entry.path) ? "Remove from Favorites" : "Add to Favorites",
+                        systemImage: favorites.isFavorite(entry.path) ? "star.slash" : "star"
+                    ) {
+                        favorites.toggle(entry.path)
+                    }
+                    Button("Open", systemImage: "folder") { browser.open(entry) }
+                }
             }
         }
         .listStyle(.inset)
@@ -194,3 +296,4 @@ struct FileListView: View {
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 }
+
