@@ -470,6 +470,10 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 20:9x** — **MCP integration ✅** — the app now embeds a stateless MCP server (Streamable HTTP on `127.0.0.1:8613`, Network.framework, zero deps) exposing **16 tools that operate the live app state**: device_status, list_current, navigate/go_back/go_forward/go_up, search, list_apps/open_app, read_file/write_file, make_dir, delete, bookmarks, device_info_raw. Mounted into the agent toolset via `iShareMCPBridge` (stdio → HTTP proxy) as `mcp-ishare`. First MCP-driven operation immediately caught and fixed a real regression (navigate/goUp reset the active root to media — now root-preserving). Disable: `ISHARE_MCP=0`; port: `ISHARE_MCP_PORT`. Bound to loopback only; no device mutation without explicit tool calls.
 
+- **2026-12-22 21:0x** — **Fix: reconnect-after-replug self-healing.** User replugged the device; the app stayed in `.failed("deviceDisconnected")` forever — the monitor-fired reconnect raced device readiness once and no retry existed. Now: `connect` retries 6× with backoff (untrusted short-circuits to the pairing screen), `lastUDID` survives disconnects, every `channel(for:)` call self-heals, and MCP `device_status` triggers reconnect. Verified: fresh app auto-connected via MCP status call.
+
+- **2026-12-22 21:1x** — **Phase 3 early proof: first device→Mac transfer via the app's stack + MCP.** Navigated MCP-only to `LAN drive → Documents/LANdrive/Music/#Games/the_witcher_3_…`, read `01 The Trail.mp3` through `read_file` (base64), wrote byte-exact copy to `~/Downloads` (7,859,317 bytes declared = written, not truncated, `afinfo`-valid MP3). Real chunked binary transfer works; Phase 3 formalizes it with progress/conflicts/queue.
+
 ---
 
 ## 12. Risks & mitigations

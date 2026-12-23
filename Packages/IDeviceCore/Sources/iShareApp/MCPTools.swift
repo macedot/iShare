@@ -41,7 +41,8 @@ enum MCPTools {
                 description: "Connection state, device name/UDID, storage, current root/path and entry count.",
                 inputSchema: schema([:]),
                 handler: { _ in
-                    jsonString(statusSnapshot(store, browser))
+                    await store.ensureConnected()
+                    return jsonString(statusSnapshot(store, browser))
                 }
             ),
             MCPTool(

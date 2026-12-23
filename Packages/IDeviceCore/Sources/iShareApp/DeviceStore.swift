@@ -26,6 +26,8 @@ final class DeviceStore: ObservableObject {
     /// The media-root channel; non-nil whenever `state == .connected`.
     private(set) var channel: LibIMobileChannel?
     private(set) var connectedUDID: String?
+    /// Last UDID seen over USB — kept after disconnect so operations can self-heal.
+    private var lastUDID: String?
 
     /// At most one app-container channel at a time (reopened when the user
     /// picks a different app).
@@ -54,6 +56,7 @@ final class DeviceStore: ObservableObject {
     private func handle(_ event: DeviceEvent) {
         switch event {
         case .connected(let udid):
+            lastUDID = udid
             if !devices.contains(udid) { devices.append(udid) }
             Task { await connect(udid: udid) }
         case .disconnected(let udid):
@@ -68,10 +71,36 @@ final class DeviceStore: ObservableObject {
         }
     }
 
+    /// Retries because the first handshake after replug often races device
+    /// readiness and fails with a transient deviceDisconnected.
     func connect(udid: String) async {
         state = .connecting
+        for attempt in 1...6 {
+            do {
+                let channel = try await LibIMobileChannel.connect(udid: udid)
+                await finishConnect(channel: channel, udid: udid)
+                return
+            } catch DeviceFileError.untrustedPairing, LockdownError.untrustedPairing {
+                state = .untrusted
+                return
+            } catch {
+                guard attempt < 6 else {
+                    state = .failed(String(describing: error))
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(400 * attempt))
+            }
+        }
+    }
+
+    /// Reconnects from a failed/no-device state when a device was seen before.
+    func ensureConnected() async {
+        guard lastUDID != nil, state != .connected, state != .connecting else { return }
+        await connect(udid: lastUDID!)
+    }
+
+    private func finishConnect(channel: LibIMobileChannel, udid: String) async {
         do {
-            let channel = try await LibIMobileChannel.connect(udid: udid)
             self.channel = channel
             connectedUDID = udid
             let client = try LockdownClient(device: IDevice(udid: udid))
@@ -91,6 +120,7 @@ final class DeviceStore: ObservableObject {
     /// browsed. Throws the typed open error (e.g. `.appContainerRejected`) so
     /// the UI can explain it.
     func channel(for root: Root) async throws -> LibIMobileChannel? {
+        await ensureConnected()
         switch root {
         case .media:
             return channel
@@ -127,7 +157,7 @@ final class DeviceStore: ObservableObject {
     }
 
     private func loadApps() async {
-        guard let udid = connectedUDID, !appsLoading else { return }
+        guard let udid = connectedUDID ?? lastUDID, !appsLoading else { return }
         appsLoading = true
         defer { appsLoading = false }
         do {
