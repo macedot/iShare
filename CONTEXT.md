@@ -5,6 +5,14 @@ on a connected device through a Finder-like UI.
 
 ## Language
 
+**Transfer**:
+One queued file operation (download, upload, move, delete, new folder) with its own state and progress.
+_Avoid_: job, task, copy job
+
+**Conflict policy**:
+What the engine does when a destination name already exists: overwrite, keep both (`file (2).ext`), or skip.
+_Avoid_: collision handling, merge strategy
+
 **Device**:
 One physical iPhone/iPad, identified by its UDID.
 _Avoid_: phone, handset, target

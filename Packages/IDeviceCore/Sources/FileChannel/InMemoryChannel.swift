@@ -10,6 +10,9 @@ public actor InMemoryChannel: FileChannel {
     public var model: String?
     public var freeBytes: Int64?
 
+    /// Test convenience: set free space after init.
+    public func setFreeBytes(_ bytes: Int64?) { freeBytes = bytes }
+
     public init(model: String? = "InMemory iPhone", freeBytes: Int64? = nil) {
         self.model = model
         self.freeBytes = freeBytes

@@ -28,9 +28,10 @@ let package = Package(
             dependencies: ["Lockdown", "CStack"],
             swiftSettings: brewInclude
         ),
+        .target(name: "TransferEngine", dependencies: ["FileChannel"], swiftSettings: brewInclude),
         .executableTarget(
             name: "iShareApp",
-            dependencies: ["DeviceMonitor", "FileChannel", "Lockdown"],
+            dependencies: ["DeviceMonitor", "FileChannel", "Lockdown", "TransferEngine"],
             swiftSettings: brewInclude,
             linkerSettings: brewLibPath
         ),
@@ -41,7 +42,7 @@ let package = Package(
         ),
         .testTarget(
             name: "IDeviceCoreTests",
-            dependencies: ["DeviceMonitor", "FileChannel", "Lockdown"],
+            dependencies: ["DeviceMonitor", "FileChannel", "Lockdown", "TransferEngine"],
             swiftSettings: brewInclude,
             linkerSettings: brewLibPath
         )
