@@ -72,16 +72,21 @@ enum MCPTools {
             ),
             MCPTool(
                 name: "navigate",
-                description: "Navigate the media root to a folder path. App containers are switched with open_app.",
+                description: "Navigate to a folder path. Optional root: \"media\" (device folders) or a File-Sharing app's bundle ID. Default: keep the current root.",
                 inputSchema: schema(
-                    ["path": ["type": "string", "description": "Absolute path inside the media root, e.g. /DCIM"]],
+                    ["path": ["type": "string", "description": "Absolute path, e.g. /DCIM or /Downloads"],
+                     "root": ["type": "string", "description": "\"media\" or an app bundle ID (e.g. fr.webrox.landrive). Default: keep current."]],
                     required: ["path"]),
                 handler: { args in
                     guard let path = args["path"] as? String else {
                         throw DeviceFileError.invalidArgument
                     }
-                    // Preserve the active root (media vs app container).
-                    browser.navigate(to: path, root: browser.root)
+                    let newRoot: Root
+                    switch args["root"] {
+                    case "media", "", nil: newRoot = browser.root
+                    case let id?: newRoot = .app(bundleID: id)
+                    }
+                    browser.navigate(to: path, root: newRoot)
                     await browser.updateResults(using: store)
                     await waitForIdle(browser)
                     return entriesJSON(browser)

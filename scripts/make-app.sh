@@ -45,3 +45,7 @@ PLIST
 
 codesign --force --sign - "$APP"
 echo "$APP"
+
+# Keep the MCP stdio bridge next to the repo (stable path for o2ctl mounts).
+mkdir -p bin
+cp Packages/IDeviceCore/.build/debug/iShareMCPBridge bin/iShareMCPBridge
