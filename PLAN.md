@@ -474,6 +474,8 @@ deleting all C deps) · app install/uninstall.
 
 - **2026-12-22 21:1x** — **Phase 3 early proof: first device→Mac transfer via the app's stack + MCP.** Navigated MCP-only to `LAN drive → Documents/LANdrive/Music/#Games/the_witcher_3_…`, read `01 The Trail.mp3` through `read_file` (base64), wrote byte-exact copy to `~/Downloads` (7,859,317 bytes declared = written, not truncated, `afinfo`-valid MP3). Real chunked binary transfer works; Phase 3 formalizes it with progress/conflicts/queue.
 
+- **2026-12-22 22:0x** — **Wi-Fi support ✅ (ADR-6).** Device lookup was USB-only (`idevice_new` default); switched to `idevice_new_with_options(USBMUX | NETWORK)` — the app now attaches over Wi-Fi with the cable unplugged. Monitor already carried `connectionType`; the status bar shows a "Wi-Fi" badge. Multi-device collision surfaced and fixed: an iPad also broadcasting on the LAN flipped the connection — store now keeps a persisted **preferred device** (last successfully connected), skips non-preferred attach events, and falls back after 3s if the preferred device never appears. Integration suite passes 13/13 over Wi-Fi; recursive search costs ~87s (RTT multiplication, inherent to AFC-over-TCP) vs ~2s over USB — fine for browsing, throttled for deep searches.
+
 ---
 
 ## 12. Risks & mitigations

@@ -46,7 +46,10 @@ public final class IDevice: @unchecked Sendable {
     public init(udid: String) throws {
         self.udid = udid
         var pointer: OpaquePointer? = nil
-        let error = idevice_new(&pointer, udid)
+        // Include Wi-Fi (network) attach: default lookup is USB-only, which is why
+        // the app lost the device whenever the cable was unplugged.
+        let options = idevice_options(rawValue: IDEVICE_LOOKUP_USBMUX.rawValue | IDEVICE_LOOKUP_NETWORK.rawValue)
+        let error = idevice_new_with_options(&pointer, udid, options)
         guard error == IDEVICE_E_SUCCESS, let pointer else {
             throw LockdownError.deviceDisconnected
         }

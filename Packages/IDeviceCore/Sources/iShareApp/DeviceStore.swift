@@ -26,8 +26,14 @@ final class DeviceStore: ObservableObject {
     /// The media-root channel; non-nil whenever `state == .connected`.
     private(set) var channel: LibIMobileChannel?
     private(set) var connectedUDID: String?
-    /// Last UDID seen over USB — kept after disconnect so operations can self-heal.
+    /// Last UDID seen — kept after disconnect so operations can self-heal.
     private var lastUDID: String?
+    /// The device the user last used; wins over other simultaneously present
+    /// devices (Wi-Fi puts several iPhones/iPads on usbmuxd at once).
+    private var preferredUDID: String? {
+        get { UserDefaults.standard.string(forKey: "preferredUDID") }
+        set { UserDefaults.standard.set(newValue, forKey: "preferredUDID") }
+    }
 
     /// At most one app-container channel at a time (reopened when the user
     /// picks a different app).
@@ -62,6 +68,22 @@ final class DeviceStore: ObservableObject {
         case .connected(let udid):
             lastUDID = udid
             if !devices.contains(udid) { devices.append(udid) }
+            // Already serving another device? Don't flip on background attach
+            // events (iPads/other iPhones also broadcast over Wi-Fi).
+            guard state != .connected, connectedUDID == nil else { return }
+            if let preferred = preferredUDID {
+                // Skip non-preferred devices; if the preferred one hasn't shown up
+                // within 3s, fall back to whichever device triggered this event.
+                guard udid == preferred else {
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(3))
+                        guard let self, self.state != .connected, self.connectedUDID == nil,
+                              self.devices.contains(udid) else { return }
+                        await self.connect(udid: udid)
+                    }
+                    return
+                }
+            }
             Task { await connect(udid: udid) }
         case .disconnected(let udid):
             devices.removeAll { $0 == udid }
@@ -107,6 +129,7 @@ final class DeviceStore: ObservableObject {
         do {
             self.channel = channel
             connectedUDID = udid
+            preferredUDID = udid
             let client = try LockdownClient(device: IDevice(udid: udid))
             deviceName = (try? await client.deviceName()) ?? udid
             deviceInfo = try? await channel.deviceInfo()
@@ -177,6 +200,9 @@ final class DeviceStore: ObservableObject {
         case .connecting: return "Connecting…"
         case .connected:
             var parts = [deviceName ?? "Device"]
+            if connectedUDID != nil, Usbmux.deviceList().first(where: { $0.udid == connectedUDID })?.connectionType == .network {
+                parts.append("Wi-Fi")
+            }
             if let info = deviceInfo {
                 if let free = info.freeBytes, let total = info.totalBytes {
                     parts.append("\(ByteCountFormatter.string(fromByteCount: free)) free of \(ByteCountFormatter.string(fromByteCount: total))")
