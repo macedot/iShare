@@ -10,7 +10,7 @@ struct IShareApp: App {
 
     var body: some Scene {
         WindowGroup("iShare") {
-            ContentView(controllers: controllers)
+            ContentView(controllers: controllers, store: controllers.store, browser: controllers.browser)
                 .frame(minWidth: 720, minHeight: 460)
                 .onAppear { controllers.start() }
         }

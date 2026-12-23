@@ -3,9 +3,12 @@ import FileChannel
 
 struct ContentView: View {
     @ObservedObject var controllers: AppControllers
+    // AppControllers itself never publishes (its refs are `let`), so every view
+    // that renders live state must observe the store/browser directly —
+    // otherwise the status bar freezes at its launch snapshot.
+    @ObservedObject var store: DeviceStore
+    @ObservedObject var browser: BrowserModel
 
-    private var store: DeviceStore { controllers.store }
-    private var browser: BrowserModel { controllers.browser }
     private var bookmarks: BookmarkStore { controllers.bookmarks }
 
     var body: some View {
