@@ -41,7 +41,11 @@ final class DeviceStore: ObservableObject {
     private let monitor: DeviceMonitor = LibIMobileMonitor()
     private var monitorTask: Task<Void, Never>?
 
+    /// Idempotent: a second window's onAppear must not restart the monitor loop.
+    private var started = false
     func start() {
+        guard !started else { return }
+        started = true
         guard monitorTask == nil else { return }
         monitorTask = Task { [weak self] in
             guard let self else { return }

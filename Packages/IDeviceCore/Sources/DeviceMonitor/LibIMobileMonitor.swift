@@ -3,6 +3,7 @@ import Usbmux
 
 /// Real `DeviceMonitor` backed by usbmuxd. Subscribes lazily on first `events()`
 /// call; seeds the stream with the devices already present.
+/// Broadcasts to all consumers — two windows subscribing is normal, not a bug.
 public final class LibIMobileMonitor: DeviceMonitor, @unchecked Sendable {
     private let feed = UsbmuxEventFeed()
     private let lock = NSLock()
@@ -17,21 +18,19 @@ public final class LibIMobileMonitor: DeviceMonitor, @unchecked Sendable {
         AsyncStream { continuation in
             let id = UUID()
             lock.lock()
-            let superseded = Array(continuations.values)
-            continuations.removeAll()
-            deduper = DeviceEventDeduper()
+            // Broadcast to every live consumer (multi-window apps call events()
+            // more than once); superseding would silence earlier windows.
             continuations[id] = continuation
+            deduper = DeviceEventDeduper()
             lock.unlock()
-            // Finish outside the lock: finish() triggers onTermination synchronously,
-            // which re-enters this lock.
-            superseded.forEach { $0.finish() }
 
             continuation.onTermination = { [weak self] _ in
                 guard let self else { return }
                 lock.lock()
                 continuations[id] = nil
+                let last = continuations.isEmpty
                 lock.unlock()
-                feed.setHandler(nil)
+                if last { feed.setHandler(nil) }
             }
 
             feed.setHandler { [weak self] event in
