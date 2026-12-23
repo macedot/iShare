@@ -10,9 +10,28 @@ struct IShareApp: App {
 
     var body: some Scene {
         WindowGroup("iShare") {
-            ContentView(controllers: controllers, store: controllers.store, browser: controllers.browser)
+            ContentView(
+                controllers: controllers,
+                store: controllers.store,
+                browser: controllers.browser,
+                transfers: controllers.transfers)
                 .frame(minWidth: 720, minHeight: 460)
                 .onAppear { controllers.start() }
+                .alert(
+                    "Item already exists",
+                    isPresented: Binding(
+                        get: { controllers.transfers.pendingConflict != nil },
+                        set: { if !$0 { controllers.transfers.respond(.keepBoth) } })
+                ) {
+                    Button("Overwrite") { controllers.transfers.respond(.overwrite) }
+                    Button("Keep Both") { controllers.transfers.respond(.keepBoth) }
+                    Button("Skip") { controllers.transfers.respond(.skip) }
+                    Button("Stop", role: .cancel) { controllers.transfers.respond(.stop) }
+                } message: {
+                    Text(
+                        "“\(controllers.transfers.pendingConflict?.destination.components(separatedBy: "/").last ?? "")” already exists. Choose how to continue."
+                    )
+                }
         }
         .commands {
             CommandMenu("Bookmarks") {

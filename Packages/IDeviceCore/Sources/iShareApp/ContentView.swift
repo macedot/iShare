@@ -1,5 +1,6 @@
 import SwiftUI
 import FileChannel
+import TransferEngine
 
 struct ContentView: View {
     @ObservedObject var controllers: AppControllers
@@ -8,6 +9,7 @@ struct ContentView: View {
     // otherwise the status bar freezes at its launch snapshot.
     @ObservedObject var store: DeviceStore
     @ObservedObject var browser: BrowserModel
+    @ObservedObject var transfers: TransferCenter
 
     private var bookmarks: BookmarkStore { controllers.bookmarks }
 
@@ -68,7 +70,7 @@ struct ContentView: View {
         } else if browser.isSearchActive && browser.searchFinished && browser.entries.isEmpty {
             ContentUnavailableView.search(text: browser.query)
         } else {
-            FileListView(browser: browser, bookmarks: bookmarks)
+            FileListView(browser: browser, bookmarks: bookmarks, transfers: transfers)
         }
     }
 
@@ -131,6 +133,22 @@ struct ContentView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
+            if let active = transfers.transfers.first(where: \.isActive) {
+                if let fraction = active.percent {
+                    ProgressView(value: fraction)
+                        .frame(width: 90)
+                    Text("\(Int(fraction * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                if active.bytesPerSecond > 0 {
+                    Text(String(format: "%.1f MB/s", active.bytesPerSecond / 1_000_000))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
             if browser.isLoading { ProgressView().controlSize(.small) }
             Text(countText)
                 .font(.caption)
@@ -145,10 +163,18 @@ struct ContentView: View {
             .pickerStyle(.menu)
             .controlSize(.small)
             .disabled(browser.isSearchActive)
+            .onTapGesture { showTransfersPopover = transfers.transfers.contains(where: \.isActive) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+        .popover(isPresented: Binding(
+            get: { showTransfersPopover && transfers.transfers.contains(where: \.isActive) },
+            set: { showTransfersPopover = $0 })) {
+            TransferListPopover(transfers: transfers)
+        }
     }
+
+    @State private var showTransfersPopover = false
 
     private var countText: String {
         if browser.isSearching { return "searching…" }
@@ -244,6 +270,16 @@ struct SidebarView: View {
 struct FileListView: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var bookmarks: BookmarkStore
+    @ObservedObject var transfers: TransferCenter
+
+    // Operation state
+    @State private var renameTarget: String?
+    @State private var renameText = ""
+    @State private var deleteTargets: [String] = []
+    @State private var newFolderSheet = false
+    @State private var newFolderName = ""
+    @State private var downloadTarget: String?
+    @State private var showImporter = false
 
     var body: some View {
         List(browser.entries) { entry in
@@ -307,12 +343,91 @@ struct FileListView: View {
                     }
                     Button("Open", systemImage: "folder") { browser.open(entry) }
                 }
+                Button("Import Files Here…", systemImage: "square.and.arrow.up") {
+                    showImporter = true
+                }
+                Button("New Folder…", systemImage: "folder.badge.plus") {
+                    newFolderSheet = true
+                    newFolderName = ""
+                }
+                Divider()
+                Button("Download to Folder…", systemImage: "square.and.arrow.down") {
+                    downloadTarget = entry.path
+                }
+                Button("Duplicate", systemImage: "plus.square.on.square") {
+                    _ = transfers.engine.copy(
+                        [entry.path],
+                        from: DeviceLocation(root: browser.root, path: browser.path),
+                        to: DeviceLocation(root: browser.root, path: browser.path))
+                }
+                Button("Rename…", systemImage: "character.cursor.ibeam") {
+                    renameTarget = entry.path
+                    renameText = entry.name
+                }
+                Button("Delete…", systemImage: "trash", role: .destructive) {
+                    deleteTargets = [entry.path]
+                }
             }
         }
         .listStyle(.inset)
         // Guarantees the last row scrolls fully clear of the divider/status bar,
         // even at the very end of momentum scrolling.
         .contentMargins(.bottom, 10, for: .scrollContent)
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true
+        ) { result in
+            guard let urls = try? result.get() else { return }
+            _ = transfers.engine.upload(urls, to: browser.root, path: browser.path)
+        }
+        .fileImporter(
+            isPresented: Binding(get: { downloadTarget != nil }, set: { if !$0 { downloadTarget = nil } }),
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            defer { downloadTarget = nil }
+            guard let url = try? result.get().first else { return }
+            _ = url.startAccessingSecurityScopedResource()
+            defer { url.stopAccessingSecurityScopedResource() }
+            _ = transfers.engine.download(
+                [downloadTarget ?? ""], from: browser.root, to: url)
+        }
+        .alert("Rename", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                if let target = renameTarget {
+                    _ = transfers.engine.rename(target, in: browser.root, to: renameText)
+                }
+                renameTarget = nil
+            }
+        } message: {
+            Text("Enter a new name for \(renameTarget ?? "")")
+        }
+        .confirmationDialog(
+            "Delete \(deleteTargets.count == 1 ? (deleteTargets.first?.components(separatedBy: "/").last ?? "") : "\(deleteTargets.count) items")?",
+            isPresented: Binding(get: { !deleteTargets.isEmpty }, set: { if !$0 { deleteTargets = [] } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                _ = transfers.engine.delete(deleteTargets, in: browser.root)
+                deleteTargets = []
+            }
+            Button("Cancel", role: .cancel) { deleteTargets = [] }
+        } message: {
+            Text("This permanently deletes it from the device.")
+        }
+        .alert("New Folder", isPresented: $newFolderSheet) {
+            TextField("Name", text: $newFolderName)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                guard !newFolderName.isEmpty else { return }
+                _ = transfers.engine.createFolder(in: browser.root, at: browser.path, name: newFolderName)
+            }
+        } message: {
+            Text("A folder is created in \(browser.path).")
+        }
         .overlay {
             if browser.entries.isEmpty && !browser.isSearchActive {
                 ContentUnavailableView("Empty folder",

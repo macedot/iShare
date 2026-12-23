@@ -1,6 +1,7 @@
 import SwiftUI
 import FileChannel
 import Lockdown
+import TransferEngine
 
 /// Shared app-state controllers: owned by the App, consumed by views and by
 /// the MCP server so automation operates the exact state the user sees.
@@ -9,10 +10,12 @@ final class AppControllers: ObservableObject {
     let store = DeviceStore()
     let browser = BrowserModel()
     let bookmarks = BookmarkStore()
+    let transfers = TransferCenter()
     private var mcp: MCPServer?
 
     func start() {
         store.start()
+        transfers.attach(store: store)
         startMCP()
     }
 
@@ -23,7 +26,7 @@ final class AppControllers: ObservableObject {
         let port = UInt16(environment["ISHARE_MCP_PORT"] ?? "") ?? 8613
         mcp = MCPServer(port: port,
                         tools: MCPTools.build(store: store, browser: browser,
-                                              bookmarks: bookmarks))
+                                              bookmarks: bookmarks, transfers: transfers))
         mcp?.start()
     }
 }
@@ -33,7 +36,8 @@ final class AppControllers: ObservableObject {
 @MainActor
 enum MCPTools {
     static func build(
-        store: DeviceStore, browser: BrowserModel, bookmarks: BookmarkStore
+        store: DeviceStore, browser: BrowserModel, bookmarks: BookmarkStore,
+        transfers: TransferCenter
     ) -> [MCPTool] {
         [
             MCPTool(
@@ -82,7 +86,7 @@ enum MCPTools {
                         throw DeviceFileError.invalidArgument
                     }
                     let newRoot: Root
-                    switch args["root"] {
+                    switch Self.str(args["root"]) {
                     case "media", "", nil: newRoot = browser.root
                     case let id?: newRoot = .app(bundleID: id)
                     }
@@ -191,7 +195,7 @@ enum MCPTools {
                     guard let path = args["path"] as? String else {
                         throw DeviceFileError.invalidArgument
                     }
-                    let maxBytes = Int(args["max_bytes"] ?? "") ?? 65_536
+                    let maxBytes = Int(Self.str(args["max_bytes"]) ?? "") ?? 65_536
                     guard let channel = try await store.channel(for: browser.root) else {
                         throw DeviceFileError.deviceDisconnected
                     }
@@ -250,19 +254,79 @@ enum MCPTools {
             ),
             MCPTool(
                 name: "delete",
-                description: "Delete a file or EMPTY folder in the current root (recursion is not supported yet).",
+                description: "Delete files or folders in the current root (folders recursively, permanent).",
                 inputSchema: schema(
-                    ["path": ["type": "string"]],
-                    required: ["path"]),
+                    ["paths": ["type": "array", "items": ["type": "string"]]],
+                    required: ["paths"]),
                 handler: { args in
-                    guard let path = args["path"] as? String else {
+                    guard let paths = args["paths"] as? [String], !paths.isEmpty else {
                         throw DeviceFileError.invalidArgument
                     }
-                    guard let channel = try await store.channel(for: browser.root) else {
-                        throw DeviceFileError.deviceDisconnected
+                    let outcome = await transfers.engine.delete(paths, in: browser.root).finish()
+                    return jsonString([
+                        "done": outcome.counts.done, "failed": outcome.counts.failed,
+                        "skipped": outcome.counts.skipped])
+                }
+            ),
+                MCPTool(
+                name: "download_to_mac",
+                description: "Copy device files/folders (current root) to a Mac folder. Returns per-item results.",
+                inputSchema: schema(
+                    ["paths": ["type": "array", "items": ["type": "string"]],
+                     "dest_dir": ["type": "string", "description": "Mac folder, e.g. ~/Downloads"],
+                     "conflict": ["type": "string", "enum": ["overwrite", "keepBoth", "skip"]]],
+                    required: ["paths", "dest_dir"]),
+                handler: { args in
+                    guard let paths = args["paths"] as? [String], !paths.isEmpty,
+                          let dest = args["dest_dir"] as? String else {
+                        throw DeviceFileError.invalidArgument
                     }
-                    try await channel.remove(path)
-                    return jsonString(["path": path, "deleted": true])
+                    let destURL = URL(fileURLWithPath: (dest as NSString).expandingTildeInPath)
+                    let policy: ConflictPolicy = switch Self.str(args["conflict"]) {
+                    case "overwrite": .overwrite
+                    case "skip": .skip
+                    default: .keepBoth
+                    }
+                    let outcome = await transfers.engine.download(
+                        paths, from: browser.root, to: destURL, policy: policy).finish()
+                    return jsonString([
+                        "done": outcome.counts.done, "failed": outcome.counts.failed,
+                        "skipped": outcome.counts.skipped,
+                        "items": outcome.items.map { [
+                            "source": $0.source,
+                            "destination": $0.destination ?? "",
+                            "state": "\(matchPhase($0.phase))"] }])
+                }
+            ),
+                MCPTool(
+                name: "rename",
+                description: "Rename a file/folder in the current root (collision-safe by default).",
+                inputSchema: schema(
+                    ["path": ["type": "string"], "new_name": ["type": "string"]],
+                    required: ["path", "new_name"]),
+                handler: { args in
+                    guard let path = args["path"] as? String,
+                          let newName = args["new_name"] as? String else {
+                        throw DeviceFileError.invalidArgument
+                    }
+                    let outcome = await transfers.engine.rename(path, in: browser.root, to: newName).finish()
+                    return jsonString(["done": outcome.counts.done,
+                                       "destination": outcome.items.first?.destination ?? "",
+                                       "failed": outcome.counts.failed])
+                }
+            ),
+                MCPTool(
+                name: "transfer_status",
+                description: "Live transfers: queue with per-item states, bytes, MB/s.",
+                inputSchema: schema([:]),
+                handler: { _ in
+                    let board = await transfers.engine.snapshot()
+                    return jsonString(["transfers": board.map { t in
+                        ["id": t.id.description, "label": t.label, "phase": "\(t.phase)",
+                         "percent": t.percent ?? nil,
+                         "mbps": t.bytesPerSecond / 1_000_000,
+                         "items": t.items.map { ["source": $0.source, "phase": "\(matchPhase($0.phase))"] }]
+                    }])
                 }
             ),
             MCPTool(
@@ -302,6 +366,28 @@ enum MCPTools {
     }
 
     @MainActor
+    /// Scalar args arrive as String; container args keep their type.
+    static func str(_ value: Any?) -> String? {
+        switch value {
+        case let string as String: return string
+        case let number as NSNumber: return number.stringValue
+        case nil: return nil
+        default: return String(describing: value)
+        }
+    }
+
+    /// Short human phase for JSON output.
+    private static func matchPhase(_ phase: TransferItemPhase) -> String {
+        switch phase {
+        case .queued: return "queued"
+        case .running: return "running"
+        case .done: return "done"
+        case .skipped: return "skipped"
+        case .cancelled: return "cancelled"
+        case .failed(let failure): return "failed(\(String(describing: failure)))"
+        }
+    }
+
     private static func statusSnapshot(_ store: DeviceStore, _ browser: BrowserModel)
     -> [String: Any] {
         [

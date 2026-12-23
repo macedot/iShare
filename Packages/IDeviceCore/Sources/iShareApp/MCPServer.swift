@@ -9,7 +9,7 @@ struct MCPTool {
     let name: String
     let description: String
     let inputSchema: [String: Any]
-    let handler: ([String: String]) async throws -> String
+    let handler: @MainActor ([String: Any]) async throws -> String
 }
 
 /// Minimal MCP (Model Context Protocol) server over Streamable HTTP, bound to
@@ -173,10 +173,14 @@ final class MCPServer {
         case "tools/call":
             let params = message["params"] as? [String: Any] ?? [:]
             let name = params["name"] as? String ?? ""
-            // Tool arguments are stringified so they are Sendable across the
+            // Scalar arguments are stringified so they are Sendable across the
+            // actor boundary; arrays/objects pass through for list-taking tools.
             // MainActor boundary; handlers parse typed values from strings.
             let rawArguments = params["arguments"] as? [String: Any] ?? [:]
-            let arguments = rawArguments.mapValues { String(describing: $0) }
+            let arguments = rawArguments.mapValues { value -> Any in
+                if value is [Any] || value is [String: Any] { return value }
+                return String(describing: value)
+            }
             guard let tool = tools.first(where: { $0.name == name }) else {
                 return failure(-32602, "Unknown tool: \(name)")
             }
